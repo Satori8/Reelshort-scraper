@@ -7,6 +7,7 @@ __pycache__/
 output/
 
 # Runtime files
-*state.json
+*state*.json
 *.csv
 *.tmp
+*genre_map.json

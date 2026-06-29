@@ -66,9 +66,11 @@ class TestGetUniqueFilename:
         """Accepts a plain string path."""
         # Use a path that definitely does not exist
         import tempfile
+
         with tempfile.NamedTemporaryFile(suffix=".csv", delete=False) as f:
             p = f.name
         import os
+
         os.unlink(p)  # remove so it doesn't exist
         result = ReelShortScraper._get_unique_filename(p)
         assert result == Path(p)
@@ -80,7 +82,6 @@ class TestGetUniqueFilename:
         result = ReelShortScraper._get_unique_filename(path)
         assert result == tmp_path / "state_1.json"
         assert result.suffix == ".json"
-
 
 
 def _make_mock_session(fixture_data: dict):
@@ -670,7 +671,10 @@ class TestRun:
         output.write_text("title,url\n")
         # Write a valid state so resume picks it up
         import json
-        state_f.write_text(json.dumps({"last_page": 1, "total_collected": 0, "collected_ids": []}))
+
+        state_f.write_text(
+            json.dumps({"last_page": 1, "total_collected": 0, "collected_ids": []})
+        )
 
         config = ScraperConfig(
             resume=True,
@@ -694,7 +698,6 @@ class TestRun:
         # Filenames should NOT have changed
         assert scraper.config.output_file == str(output)
         assert scraper.config.state_file == str(state_f)
-
 
     @pytest.mark.asyncio
     async def test_enrich_tags_from_detail_pages(self, tmp_path):
@@ -821,6 +824,259 @@ class TestRun:
 # ===================================================================
 # scrape() public API
 # ===================================================================
+
+
+# enrich_tags_from_detail_pages — new resumeable algorithm
+
+
+class TestEnrichTagsFromDetailPages:
+    """Tests for the resumeable enrich_tags_from_detail_pages method."""
+
+    @pytest.mark.asyncio
+    async def test_backoff_increments_on_403_then_resets_on_success(self, tmp_path):
+        """Backoff level increments on 403 and resets to -1 on successful response."""
+        output = tmp_path / "enrich.csv"
+        state_f = tmp_path / "enrich_state.json"
+
+        # Write a CSV with a single row
+        with open(output, "w", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=["title", "url", "genre", "tags"])
+            writer.writeheader()
+            writer.writerow(
+                {
+                    "title": "Test Series",
+                    "url": "https://www.reelshort.com/movie/test-series-abc123",
+                    "genre": "OldGenre",
+                    "tags": "OldTag",
+                }
+            )
+
+        config = ScraperConfig(
+            fetch_tags=True,
+            request_delay=0,
+            resume=False,
+            output_file=str(output),
+            state_file=str(state_f),
+            retry_attempts=2,
+        )
+        scraper = ReelShortScraper(config)
+
+        # First response: 403 Forbidden, second: 200 OK
+        mock_resp_403 = MagicMock()
+        mock_resp_403.status_code = 403
+        mock_resp_403.raise_for_status.side_effect = Exception("Forbidden")
+
+        mock_resp_200 = MagicMock()
+        mock_resp_200.status_code = 200
+        mock_resp_200.json.return_value = {
+            "pageProps": {"data": {"tag": ["Deep"], "tag_list": []}}
+        }
+        mock_resp_200.raise_for_status.return_value = None
+
+        mock_session_obj = AsyncMock()
+        mock_session_obj.get.side_effect = [mock_resp_403, mock_resp_200]
+
+        mock_ctx = MagicMock()
+        mock_ctx.return_value.__aenter__.return_value = mock_session_obj
+        mock_ctx.return_value.__aexit__.return_value = None
+
+        with patch("reelspy.scraper.AsyncSession", mock_ctx):
+            await scraper.enrich_tags_from_detail_pages()
+
+        # After success, backoff should be reset to -1
+        assert scraper._backoff_level == -1
+
+    @pytest.mark.asyncio
+    async def test_backoff_increments_on_429_then_resets_on_success(self, tmp_path):
+        """Backoff level increments on 429 and resets to -1 on successful response."""
+        output = tmp_path / "enrich.csv"
+        state_f = tmp_path / "enrich_state.json"
+
+        with open(output, "w", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=["title", "url", "genre", "tags"])
+            writer.writeheader()
+            writer.writerow(
+                {
+                    "title": "Test Series",
+                    "url": "https://www.reelshort.com/movie/test-series-abc123",
+                    "genre": "OldGenre",
+                    "tags": "OldTag",
+                }
+            )
+
+        config = ScraperConfig(
+            fetch_tags=True,
+            request_delay=0,
+            resume=False,
+            output_file=str(output),
+            state_file=str(state_f),
+            retry_attempts=2,
+        )
+        scraper = ReelShortScraper(config)
+
+        mock_resp_429 = MagicMock()
+        mock_resp_429.status_code = 429
+        mock_resp_429.raise_for_status.side_effect = Exception("Too Many Requests")
+
+        mock_resp_200 = MagicMock()
+        mock_resp_200.status_code = 200
+        mock_resp_200.json.return_value = {
+            "pageProps": {"data": {"tag": ["Deep"], "tag_list": []}}
+        }
+        mock_resp_200.raise_for_status.return_value = None
+
+        mock_session_obj = AsyncMock()
+        mock_session_obj.get.side_effect = [mock_resp_429, mock_resp_200]
+
+        mock_ctx = MagicMock()
+        mock_ctx.return_value.__aenter__.return_value = mock_session_obj
+        mock_ctx.return_value.__aexit__.return_value = None
+
+        with patch("reelspy.scraper.AsyncSession", mock_ctx):
+            await scraper.enrich_tags_from_detail_pages()
+
+        assert scraper._backoff_level == -1
+
+    @pytest.mark.asyncio
+    async def test_enrich_resume_from_temp_source(self, tmp_path):
+        """When a .tmp_enrich source exists, it reads from there and skips enriched IDs."""
+        output = tmp_path / "enrich.csv"
+        state_f = tmp_path / "enrich_state.json"
+        tmp_src = tmp_path / "enrich.csv.tmp_enrich"
+
+        # Write the temp source with 2 rows
+        with open(tmp_src, "w", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=["title", "url", "genre", "tags"])
+            writer.writeheader()
+            writer.writerow(
+                {
+                    "title": "Alpha",
+                    "url": "https://www.reelshort.com/movie/alpha-abc123",
+                    "genre": "",
+                    "tags": "",
+                }
+            )
+            writer.writerow(
+                {
+                    "title": "Beta",
+                    "url": "https://www.reelshort.com/movie/beta-xyz789",
+                    "genre": "",
+                    "tags": "",
+                }
+            )
+
+        # Write state with one enriched ID (abc123 — skip Alpha)
+        state_data = {
+            "enriched_ids": ["abc123"],
+            "last_page": 0,
+            "total_collected": 0,
+            "collected_ids": [],
+        }
+        state_f.write_text(json.dumps(state_data), encoding="utf-8")
+
+        config = ScraperConfig(
+            fetch_tags=True,
+            request_delay=0,
+            resume=False,
+            output_file=str(output),
+            state_file=str(state_f),
+            retry_attempts=1,
+        )
+        scraper = ReelShortScraper(config)
+
+        # Mock detail API response
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "pageProps": {"data": {"tag": ["Drama"], "tag_list": []}}
+        }
+        mock_resp.raise_for_status.return_value = None
+
+        mock_session_obj = AsyncMock()
+        mock_session_obj.get.return_value = mock_resp
+
+        mock_ctx = MagicMock()
+        mock_ctx.return_value.__aenter__.return_value = mock_session_obj
+        mock_ctx.return_value.__aexit__.return_value = None
+
+        with patch("reelspy.scraper.AsyncSession", mock_ctx):
+            await scraper.enrich_tags_from_detail_pages()
+
+        # Read the output CSV
+        with open(output, encoding="utf-8", newline="") as f:
+            reader = csv.DictReader(f)
+            rows = list(reader)
+
+        assert len(rows) == 2
+
+        # Row 1 (Alpha): should be skipped (enriched_ids contains abc123) — pass through
+        assert rows[0]["title"] == "Alpha"
+        assert rows[0]["tags"] == ""  # not enriched
+        assert rows[0]["genre"] == ""
+
+        # Row 2 (Beta): should be enriched from detail page
+        assert rows[1]["title"] == "Beta"
+        assert rows[1]["tags"] == "Drama"
+        assert rows[1]["genre"] == "Drama"
+
+        # Temp source should be cleaned up
+        assert not tmp_src.exists()
+
+    @pytest.mark.asyncio
+    async def test_enrich_no_tmp_source_creates_it(self, tmp_path):
+        """When no .tmp_enrich exists, the CSV is renamed to .tmp_enrich first."""
+        output = tmp_path / "enrich.csv"
+        state_f = tmp_path / "enrich_state.json"
+
+        with open(output, "w", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=["title", "url", "genre", "tags"])
+            writer.writeheader()
+            writer.writerow(
+                {
+                    "title": "Single",
+                    "url": "https://www.reelshort.com/movie/single-abc123",
+                    "genre": "",
+                    "tags": "",
+                }
+            )
+
+        config = ScraperConfig(
+            fetch_tags=True,
+            request_delay=0,
+            resume=False,
+            output_file=str(output),
+            state_file=str(state_f),
+            retry_attempts=1,
+        )
+        scraper = ReelShortScraper(config)
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "pageProps": {"data": {"tag": ["NewTag"], "tag_list": []}}
+        }
+        mock_resp.raise_for_status.return_value = None
+
+        mock_session_obj = AsyncMock()
+        mock_session_obj.get.return_value = mock_resp
+
+        mock_ctx = MagicMock()
+        mock_ctx.return_value.__aenter__.return_value = mock_session_obj
+        mock_ctx.return_value.__aexit__.return_value = None
+
+        with patch("reelspy.scraper.AsyncSession", mock_ctx):
+            await scraper.enrich_tags_from_detail_pages()
+
+        # Original CSV should exist with enriched data
+        assert output.exists()
+        with open(output, encoding="utf-8", newline="") as f:
+            reader = csv.DictReader(f)
+            rows = list(reader)
+        assert len(rows) == 1
+        assert rows[0]["tags"] == "NewTag"
+
+        # Temp source should have been cleaned up
+        assert not (tmp_path / "enrich.csv.tmp_enrich").exists()
 
 
 class TestScrapePublicApi:

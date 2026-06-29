@@ -8,8 +8,10 @@ import argparse
 import asyncio
 import sys
 import time
+from pathlib import Path
 
 from reelspy import scrape, ScraperConfig
+from reelspy.session_state import load_state
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -110,6 +112,26 @@ def _run_wizard() -> ScraperConfig:
     """
     print("=== ReelShort Scraper  Interactive Setup ===", file=sys.stderr)
     print(file=sys.stderr)
+
+    # --- Auto-detect unfinished session ---
+    state_file = Path("scraper_state.json")
+    if state_file.exists():
+        loaded = load_state(str(state_file))
+        if loaded is not None and loaded.last_page > 0:
+            raw = input(
+                f"An unfinished session was detected (Page {loaded.last_page}, "
+                f"{loaded.total_collected} series collected). "
+                f"Do you want to resume? (Y/n): "
+            ).strip()
+            resume = raw.lower() not in ("n", "no", "")
+            if resume:
+                print(file=sys.stderr)
+                print("Resuming previous session.", file=sys.stderr)
+                print(file=sys.stderr)
+                return ScraperConfig(
+                    resume=True,
+                    state_file=str(state_file),
+                )
 
     def _prompt(text: str, default: str = "") -> str:
         full = f"{text} [{default}]: " if default else f"{text}: "

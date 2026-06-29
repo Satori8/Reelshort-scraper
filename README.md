@@ -150,15 +150,41 @@ present in the listing response.
 When `--fetch-tags` is enabled, the scraper performs a **second stage** after the initial
 scrape completes:
 
-1. Reads every row from the output CSV.
-2. Fetches each movie's detail page API endpoint concurrently (max 5 simultaneous requests).
-3. Extracts the full tag set from the `tag` array and `tag_list` objects.
-4. **Replaces** the CSV's `tags` column with the deduplicated, merged set (preserving order).
-5. Updates the `genre` column to match the first tag from the detail page.
-6. Writes the enriched CSV atomically (temp file + rename).
+1. Renames the output CSV to `{file}.csv.tmp_enrich` (a safe source backup).
+2. Reads rows from the temp source, processes each sequentially.
+3. For each row not previously enriched, fetches the detail page (semaphore-limited to 5).
+4. Extracts the full tag set from the `tag` array and `tag_list` objects.
+5. **Replaces** the CSV's `tags` column with the deduplicated, merged set.
+6. Updates the `genre` column to match the first tag from the detail page.
+7. Writes the updated row immediately to the final CSV and checkpoints state.
 
-This is an optional, time-consuming step (each detail page is a separate HTTP request).
-It is most useful when you need the richest possible tag data for filtering or analysis.
+### Resumeable Enrichment
+
+If the enrichment process is interrupted (network failure, Ctrl+C, etc.), it can be resumed
+seamlessly:
+
+- The temp source file `{file}.csv.tmp_enrich` persists on disk with all original data.
+- The state file tracks which movie IDs have been successfully enriched (`enriched_ids`).
+- On restart with `--fetch-tags --resume`, the scraper:
+  1. Detects the existing `.tmp_enrich` source file and uses it as input.
+  2. Skips movies whose IDs are already in `enriched_ids` (no network request).
+  3. Processes only the remaining movies, appending to the final CSV.
+- After all rows are processed, the `.tmp_enrich` file is deleted and `enriched_ids` is cleared.
+
+This means you can enrich an existing CSV at any time by running with `--fetch-tags --resume`.
+It will pick up from where it left off.
+
+### Shared Incremental Backoff
+
+The enrichment process uses a shared, incremental backoff to handle HTTP 403/429/503 responses:
+
+- Backoff sequence: **10s → 20s → 40s → 60s → 120s → 240s → 300s** (max).
+- On any 403, 429, or 503 response, the backoff level increments (up to the maximum) and
+  the scraper sleeps for the corresponding duration, then retries.
+- On a successful (200) response, the backoff level is immediately **reset to -1** (next
+  failure starts at 10s again).
+- The backoff is shared (thread-safe via `asyncio.Lock`) across all requests, so one
+  rate-limited response slows down all concurrent fetches gracefully.
 
 
 

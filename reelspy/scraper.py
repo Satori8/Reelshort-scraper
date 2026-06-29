@@ -24,12 +24,18 @@ from reelspy.csv_writer import init_csv, append_rows
 from reelspy.logging_config import setup_logging, get_logger
 
 
+BACKOFF_SEQUENCE = [10, 20, 40, 60, 120, 240, 300]
+"""Shared backoff delays (in seconds) for HTTP 403/429/503 responses."""
+
+
 class ReelShortScraper:
     """Scrapes series listings from reelshort.com Next.js ISR data route."""
 
     def __init__(self, config: ScraperConfig) -> None:
         self.config = config
         self.logger = get_logger("scraper")
+        self._backoff_level = -1
+        self._backoff_lock = asyncio.Lock()
 
     async def fetch_page(
         self,
@@ -384,153 +390,240 @@ class ReelShortScraper:
     async def enrich_tags_from_detail_pages(self) -> None:
         """Second-stage deep tag scraping from individual movie detail pages.
 
-        Reads the output CSV, fetches each movie's detail page API endpoint,
-        extracts the full tag set (from ``tag`` and ``tag_list``), deduplicates,
-        and replaces the tags/genre in the CSV atomically.
+        Uses a resumeable algorithm: renames the output CSV to a temporary
+        source file (``.tmp_enrich``), processes each row sequentially with
+        shared incremental backoff for HTTP 403/429/503, writes updated rows
+        immediately to the final output CSV, and checkpoints state after each
+        movie. On interruption, the ``.tmp_enrich`` source file persists so
+        that a future run can resume exactly where it left off.
         """
         csv_path = Path(self.config.output_file)
-        if not csv_path.exists():
+        tmp_src = csv_path.with_suffix(csv_path.suffix + ".tmp_enrich")
+
+        # Check if either the target CSV or a temp source exists
+        if not csv_path.exists() and not tmp_src.exists():
             self.logger.warning(
                 "CSV file %s not found; skipping deep tag enrichment.", csv_path
             )
             return
 
-        # Read all rows
-        with csv_path.open(encoding="utf-8", newline="") as f:
-            reader = csv.DictReader(f)
-            fieldnames = reader.fieldnames
-            rows = list(reader)
+        # Resume check: if a temp source already exists, a previous
+        # enrichment run was interrupted — use it as the source.
+        if tmp_src.exists():
+            src_path = tmp_src
+            self.logger.info(
+                "Found interrupted enrichment source %s; resuming...", tmp_src
+            )
+        else:
+            src_path = csv_path
 
-        if not fieldnames:
-            self.logger.error("CSV has no headers; cannot enrich.")
-            return
-
-        if not rows:
-            self.logger.info("No rows to enrich.")
-            return
-
-        total = len(rows)
-        updated = 0
-        errors = 0
-        sem = asyncio.Semaphore(5)
-
-        self.logger.info("Enriching tags for %d movies (concurrency=5)...", total)
-
-        async def enrich_one(row: dict) -> dict:
-            """Fetch detail page for one row and update tags/genre."""
-            title = row.get("title", "")
-            url = row.get("url", "")
-            # Extract movie_id: last part after the final hyphen
-            movie_id = url.rsplit("-", 1)[-1] if url else ""
-            if not movie_id or not title:
-                return row
-
-            slug = self._slugify(title)
-            detail_url = (
-                f"{self.config.base_url}/en/movie/{slug}-{movie_id}.json"
-                f"?slug={slug}-{movie_id}"
+        # Load or initialise state
+        loaded = load_state(self.config.state_file)
+        state: ScraperState
+        if loaded is not None:
+            state = loaded
+            self.logger.info(
+                "Loaded state: %d enriched IDs so far",
+                len(state.enriched_ids),
+            )
+        else:
+            state = ScraperState(
+                start_time=datetime.now(),
+                config_snapshot=self._config_snapshot(),
             )
 
-            data: dict = {}
-            for attempt in range(self.config.retry_attempts):
-                try:
-                    async with sem:
-                        async with AsyncSession() as detail_session:
-                            resp = await detail_session.get(
-                                detail_url,
-                                impersonate="chrome131",
-                                timeout=self.config.timeout,
-                            )
-                            resp.raise_for_status()
-                            data = resp.json()
-                except Exception as exc:
-                    if attempt < self.config.retry_attempts - 1:
-                        await asyncio.sleep(2**attempt)
-                        continue
-                    self.logger.warning(
-                        "Failed to fetch detail page for '%s' (%s): %s",
-                        title,
-                        movie_id,
-                        exc,
-                    )
-                    return row
+        enriched_set: set[str] = set(state.enriched_ids)
 
-            # Parse the detail page response
-            page_props = data.get("pageProps", {})
-            detail = page_props.get("data", {})
+        # Rename the output CSV to the temp source (only on first run)
+        if src_path == csv_path:
+            self.logger.info(
+                "Renaming %s -> %s for safe enrichment...", csv_path, tmp_src
+            )
+            os.replace(str(csv_path), str(tmp_src))
+            src_path = tmp_src
 
-            # Collect tags from both sources
-            all_tags: list[str] = []
-            tag_raw = detail.get("tag", [])
-            if isinstance(tag_raw, list):
-                all_tags.extend(tag_raw)
+        # Open source for reading, destination for writing
+        with src_path.open(encoding="utf-8", newline="") as src_f:
+            reader = csv.DictReader(src_f)
+            fieldnames = reader.fieldnames
+            if not fieldnames:
+                self.logger.error("Source CSV has no headers; cannot enrich.")
+                return
 
-            tag_list_raw = detail.get("tag_list", [])
-            if isinstance(tag_list_raw, list):
-                for t in tag_list_raw:
-                    if isinstance(t, dict) and "text" in t:
-                        all_tags.append(t["text"])
-
-            # Deduplicate while preserving order (first occurrence wins)
-            seen: set[str] = set()
-            deduped: list[str] = []
-            for t in all_tags:
-                if t not in seen:
-                    seen.add(t)
-                    deduped.append(t)
-
-            if deduped:
-                row["tags"] = ";".join(deduped)
-                # Update genre from the first tag if available
-                if tag_raw and tag_raw[0]:
-                    row["genre"] = tag_raw[0]
-                else:
-                    row["genre"] = deduped[0]
-
-            return row
-
-        # Process rows with progress logging
-        tasks = [enrich_one(row) for row in rows]
-        for i, coro in enumerate(asyncio.as_completed(tasks), start=1):
-            result = await coro
-            if result.get("tags") != rows[i - 1].get("tags"):
-                updated += 1
-            else:
-                errors += 1  # fetch or parse failed
-            if i % 10 == 0 or i == total:
-                self.logger.info(
-                    "Deep tag progress: %d/%d (updated: %d, errors: %d)",
-                    i,
-                    total,
-                    updated,
-                    errors,
-                )
-
-        # Write updated rows to temp file, then atomically replace
-        fd, tmp_path = tempfile.mkstemp(
-            suffix=".csv",
-            prefix="reelshort_tags_",
-            dir=str(csv_path.parent),
-        )
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-                writer = csv.DictWriter(f, fieldnames=fieldnames)
+            with open(str(csv_path), "w", encoding="utf-8", newline="") as dst_f:
+                writer = csv.DictWriter(dst_f, fieldnames=fieldnames)
                 writer.writeheader()
-                for row in rows:
+
+                total = 0
+                updated = 0
+                skipped = len(enriched_set)
+                errors = 0
+                sem = asyncio.Semaphore(5)
+
+                for row in reader:
+                    total += 1
+                    title = row.get("title", "")
+                    url = row.get("url", "")
+                    movie_id = url.rsplit("-", 1)[-1] if url else ""
+
+                    if movie_id and movie_id in enriched_set:
+                        # Already enriched in a previous run — pass through
+                        writer.writerow(row)
+                        dst_f.flush()
+                        if total % 10 == 0:
+                            self.logger.info(
+                                "Enrich resume: row %d already enriched, skipping",
+                                total,
+                            )
+                        continue
+
+                    if not movie_id or not title:
+                        writer.writerow(row)
+                        dst_f.flush()
+                        continue
+
+                    # --- Fetch detail page with backoff ---
+                    slug = self._slugify(title)
+                    detail_url = (
+                        f"{self.config.base_url}/en/movie/{slug}-{movie_id}.json"
+                        f"?slug={slug}-{movie_id}"
+                    )
+
+                    detail_data: dict = {}
+                    fetch_ok = False
+                    for attempt in range(self.config.retry_attempts):
+                        try:
+                            async with sem:
+                                async with AsyncSession() as detail_session:
+                                    resp = await detail_session.get(
+                                        detail_url,
+                                        impersonate="chrome131",
+                                        timeout=self.config.timeout,
+                                    )
+                                    status = getattr(resp, "status_code", 0)
+
+                                    # Shared incremental backoff for 403/429/503
+                                    if status in (403, 429, 503):
+                                        async with self._backoff_lock:
+                                            idx = min(
+                                                self._backoff_level + 1,
+                                                len(BACKOFF_SEQUENCE) - 1,
+                                            )
+                                            self._backoff_level = idx
+                                            delay = BACKOFF_SEQUENCE[idx]
+                                        self.logger.warning(
+                                            "Received %d, backing off for %ds",
+                                            status,
+                                            delay,
+                                        )
+                                        await asyncio.sleep(delay)
+                                        continue  # retry
+
+                                    resp.raise_for_status()
+                                    detail_data = resp.json()
+                                    # Success — reset backoff level
+                                    async with self._backoff_lock:
+                                        self._backoff_level = -1
+                                    fetch_ok = True
+                                    break
+                        except Exception as exc:
+                            if attempt < self.config.retry_attempts - 1:
+                                delay = 2**attempt
+                                self.logger.warning(
+                                    "Detail fetch attempt %d/%d failed for "
+                                    "'%s': %s. Retrying in %.0fs...",
+                                    attempt + 1,
+                                    self.config.retry_attempts,
+                                    title,
+                                    exc,
+                                    delay,
+                                )
+                                await asyncio.sleep(delay)
+                                continue
+                            self.logger.warning(
+                                "Failed to fetch detail page for '%s' (%s): %s",
+                                title,
+                                movie_id,
+                                exc,
+                            )
+                            break
+
+                    if fetch_ok:
+                        # Parse the detail page response
+                        page_props = detail_data.get("pageProps", {})
+                        detail = page_props.get("data", {})
+
+                        # Collect tags from both sources
+                        all_tags: list[str] = []
+                        tag_raw = detail.get("tag", [])
+                        if isinstance(tag_raw, list):
+                            all_tags.extend(tag_raw)
+
+                        tag_list_raw = detail.get("tag_list", [])
+                        if isinstance(tag_list_raw, list):
+                            for t in tag_list_raw:
+                                if isinstance(t, dict) and "text" in t:
+                                    all_tags.append(t["text"])
+
+                        # Deduplicate while preserving order (first occurrence wins)
+                        seen: set[str] = set()
+                        deduped: list[str] = []
+                        for t in all_tags:
+                            if t not in seen:
+                                seen.add(t)
+                                deduped.append(t)
+
+                        if deduped:
+                            row["tags"] = ";".join(deduped)
+                            if tag_raw and tag_raw[0]:
+                                row["genre"] = tag_raw[0]
+                            else:
+                                row["genre"] = deduped[0]
+                        updated += 1
+                    else:
+                        errors += 1
+
                     writer.writerow(row)
-                f.flush()
-            os.replace(tmp_path, str(csv_path))
-        except BaseException:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
-            raise
+                    dst_f.flush()
+
+                    # Checkpoint: save enriched ID
+                    if movie_id and fetch_ok:
+                        enriched_set.add(movie_id)
+                        state.enriched_ids = sorted(enriched_set)
+                        state.last_activity = datetime.now()
+                        save_state(self.config.state_file, state)
+
+                    # Gentle request delay
+                    if self.config.request_delay > 0:
+                        await asyncio.sleep(self.config.request_delay)
+
+                    if total % 10 == 0:
+                        self.logger.info(
+                            "Deep tag progress: %d rows (updated: %d, "
+                            "errors: %d, skipped: %d)",
+                            total,
+                            updated,
+                            errors,
+                            skipped,
+                        )
+
+        # All rows processed successfully — clean up
+        try:
+            tmp_src.unlink()
+            self.logger.info("Removed temporary source %s", tmp_src)
+        except OSError as exc:
+            self.logger.warning("Could not remove temp source %s: %s", tmp_src, exc)
+
+        state.enriched_ids = []
+        save_state(self.config.state_file, state)
 
         self.logger.info(
-            "Deep tag enrichment complete: %d rows updated, %d errors",
+            "Deep tag enrichment complete: %d rows processed, "
+            "%d updated, %d errors, %d resumed-skipped",
+            total,
             updated,
             errors,
+            skipped,
         )
 
 
