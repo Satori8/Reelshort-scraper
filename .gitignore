@@ -7,6 +7,6 @@ __pycache__/
 output/
 
 # Runtime files
-scraper_state.json
+*state.json
 *.csv
 *.tmp
