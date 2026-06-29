@@ -34,6 +34,55 @@ def _make_mock_response(data: dict, status_code: int = 200):
     return mock
 
 
+# _get_unique_filename
+class TestGetUniqueFilename:
+    """Tests for ``ReelShortScraper._get_unique_filename``."""
+
+    def test_path_does_not_exist_returns_as_is(self, tmp_path):
+        """When the path does not exist, it is returned unchanged."""
+        path = tmp_path / "nonexistent.csv"
+        result = ReelShortScraper._get_unique_filename(path)
+        assert result == path
+
+    def test_existing_file_gets_suffix_1(self, tmp_path):
+        """When the file exists, _1 suffix is appended."""
+        path = tmp_path / "out.csv"
+        path.write_text("data")
+        result = ReelShortScraper._get_unique_filename(path)
+        assert result == tmp_path / "out_1.csv"
+
+    def test_increments_past_existing_suffixed(self, tmp_path):
+        """When _1 and _2 exist, returns _3."""
+        base = tmp_path / "out.csv"
+        one = tmp_path / "out_1.csv"
+        two = tmp_path / "out_2.csv"
+        base.write_text("a")
+        one.write_text("b")
+        two.write_text("c")
+        result = ReelShortScraper._get_unique_filename(base)
+        assert result == tmp_path / "out_3.csv"
+
+    def test_works_with_string_input(self):
+        """Accepts a plain string path."""
+        # Use a path that definitely does not exist
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".csv", delete=False) as f:
+            p = f.name
+        import os
+        os.unlink(p)  # remove so it doesn't exist
+        result = ReelShortScraper._get_unique_filename(p)
+        assert result == Path(p)
+
+    def test_different_extensions_preserved(self, tmp_path):
+        """File extension is preserved in the unique name."""
+        path = tmp_path / "state.json"
+        path.write_text("{}")
+        result = ReelShortScraper._get_unique_filename(path)
+        assert result == tmp_path / "state_1.json"
+        assert result.suffix == ".json"
+
+
+
 def _make_mock_session(fixture_data: dict):
     """Build a mock AsyncSession whose .get() returns a prepared response."""
     mock_resp = _make_mock_response(fixture_data)
@@ -581,6 +630,71 @@ class TestRun:
 
         # Both items pass through because the filter is off
         assert len(results) == 2
+
+    @pytest.mark.asyncio
+    @pytest.mark.asyncio
+    async def test_auto_increment_filenames_on_fresh_run(self, tmp_path):
+        """When resume=False and files exist, output is auto-incremented."""
+        # Pre-create output CSV and state file
+        output = tmp_path / "out.csv"
+        state_f = tmp_path / "state.json"
+        output.write_text("title,url\n")
+        state_f.write_text("{}")
+
+        config = ScraperConfig(
+            resume=False,
+            request_delay=0,
+            output_file=str(output),
+            state_file=str(state_f),
+        )
+        scraper = ReelShortScraper(config)
+
+        fixture = _load_fixture()
+        mock_session = MagicMock()
+        mock_session.return_value.__aenter__.return_value = _make_mock_session(fixture)
+        mock_session.return_value.__aexit__.return_value = None
+
+        with patch("reelspy.scraper.AsyncSession", mock_session):
+            results = [r async for r in scraper.run()]
+
+        # Config should have been updated to incremented filenames
+        assert str(tmp_path / "out_1.csv") == scraper.config.output_file
+        assert str(tmp_path / "state_1.json") == scraper.config.state_file
+        assert len(results) == 2
+
+    @pytest.mark.asyncio
+    async def test_resume_does_not_auto_increment(self, tmp_path):
+        """When resume=True and files exist, filenames are NOT auto-incremented."""
+        output = tmp_path / "out.csv"
+        state_f = tmp_path / "state.json"
+        output.write_text("title,url\n")
+        # Write a valid state so resume picks it up
+        import json
+        state_f.write_text(json.dumps({"last_page": 1, "total_collected": 0, "collected_ids": []}))
+
+        config = ScraperConfig(
+            resume=True,
+            max_pages=1,
+            request_delay=0,
+            output_file=str(output),
+            state_file=str(state_f),
+        )
+        scraper = ReelShortScraper(config)
+
+        fixture = _load_fixture()
+        # Make session return empty data so we don't race against real API
+        empty = {"pageProps": {"tagBooks": {"books": []}, "total": 0, "totalPage": 1}}
+        mock_session = MagicMock()
+        mock_session.return_value.__aenter__.return_value = _make_mock_session(empty)
+        mock_session.return_value.__aexit__.return_value = None
+
+        with patch("reelspy.scraper.AsyncSession", mock_session):
+            results = [r async for r in scraper.run()]
+
+        # Filenames should NOT have changed
+        assert scraper.config.output_file == str(output)
+        assert scraper.config.state_file == str(state_f)
+
 
     @pytest.mark.asyncio
     async def test_enrich_tags_from_detail_pages(self, tmp_path):

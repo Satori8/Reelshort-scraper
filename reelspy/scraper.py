@@ -118,6 +118,33 @@ class ReelShortScraper:
         raise last_exception  # type: ignore[misc]
 
     @staticmethod
+    def _get_unique_filename(path: str | Path) -> Path:
+        """Return a unique filename by appending an incrementing counter.
+
+        If the file at ``path`` does not exist, returns ``path`` as-is.
+        Otherwise appends ``_1``, ``_2``, etc. to the stem until a
+        non-existent path is found.
+
+        Args:
+            path: Desired output path (string or ``Path``).
+
+        Returns:
+            A ``Path`` that does not currently exist on disk.
+        """
+        p = Path(path)
+        if not p.exists():
+            return p
+        stem = p.stem
+        suffix = p.suffix
+        parent = p.parent
+        counter = 1
+        while True:
+            new_path = parent / f"{stem}_{counter}{suffix}"
+            if not new_path.exists():
+                return new_path
+            counter += 1
+
+    @staticmethod
     def _slugify(title: str) -> str:
         """Convert a title to a URL-friendly slug.
 
@@ -175,6 +202,22 @@ class ReelShortScraper:
             Each scraped SeriesRecord as it is collected.
         """
         setup_logging(self.config.log_level)
+
+        # Auto-increment output filenames on fresh runs if files already exist
+        if not self.config.resume:
+            original_output = Path(self.config.output_file)
+            original_state = Path(self.config.state_file)
+            new_output = self._get_unique_filename(original_output)
+            if new_output != original_output:
+                new_state = self._get_unique_filename(original_state)
+                self.config.output_file = str(new_output)
+                self.config.state_file = str(new_state)
+                self.logger.info(
+                    "Output file exists on fresh run — auto-incrementing: "
+                    "output=%s, state=%s",
+                    self.config.output_file,
+                    self.config.state_file,
+                )
 
         columns = list(SeriesRecord.model_fields.keys())
         is_new = init_csv(self.config.output_file, columns)

@@ -32,7 +32,9 @@ graph TD
 - **Direct JSON API** — scrapes Next.js data routes, not HTML
 - **Session resume** — survives IP bans, crashes, Ctrl+C. Every page is checkpointed.
 - **Append-mode CSV** — records stream to disk immediately, zero data loss
-- **Dual interface** — use as CLI or import as Python library
+- **Auto-increment filenames** — fresh runs never overwrite existing output; files are automatically versioned (`file.csv` → `file_1.csv` → `file_2.csv`)
+- **Dual interface** — use as standalone CLI script or import as a Python library
+- **Deep tag scraping** — `--fetch-tags` revisits individual movie detail pages to extract the full tag set (the listing API may return incomplete tags)
 - **Async** — connection pooling, configurable concurrency, retry with backoff
 - **Proxy architecture** — per-request proxy support plumbed, rotation ready for future implementation
 - **Docker** — single command to run anywhere
@@ -119,23 +121,46 @@ Every successfully fetched page updates `scraper_state.json`:
 
 On restart with `--resume` (default), the scraper reads the state file, skips already-collected pages, and appends new records to the existing CSV. No duplicate records (dedup by `_id`).
 
-Use `--no-resume` to ignore the saved state and start from scratch.
+Use `--no-resume` to ignore the saved state and start from scratch. When starting a fresh run (`--no-resume`) and the output files already exist, the scraper **auto-increments** the filenames (e.g., `reelshort_series.csv` → `reelshort_series_1.csv`) to prevent overwriting or corrupting previous data.
 
 ## Output format
 
 CSV with UTF-8 encoding, comma-delimited, quoted fields:
 
-| Column | Source |
-|---|---|
-| `title` | API `book_title` |
-| `url` | `https://www.reelshort.com/detail/{_id}` |
-| `cover_image_url` | API `book_pic` |
-| `description` | API `special_desc` |
-| `genre` | API `tag[0]` (human-readable) |
-| `num_episodes` | API `chapter_count` |
-| `tags` | API `tag[]` (semicolon-joined) |
-| `read_count` | API `read_count` |
-| `collect_count` | API `collect_count` |
+| Column | Source | Description |
+|---|---|---|
+| `title` | API `book_title` | Series title |
+| `url` | `https://www.reelshort.com/movie/{slug}-{_id}` | Deep link to the series detail page |
+| `cover_image_url` | API `book_pic` | Cover image HTTPS URL |
+| `description` | API `special_desc` | Short description (may be empty) |
+| `genre` | API `tag[0]` | Human-readable genre string |
+| `num_episodes` | API `chapter_count` | Total number of episodes |
+| `status` | — | Not in API; inferred from `chapter_count > 0` |
+| `tags` | API `tag[]` (semicolon-joined) | Genre/topic tags; replaced with detailed tags when `--fetch-tags` is used |
+| `read_count` | API `read_count` | Number of times read (popularity metric, use for sorting by views) |
+| `collect_count` | API `collect_count` | Number of times collected/saved (popularity metric) |
+
+## Deep Tag Scraping (`--fetch-tags`)
+
+The listing API (`/_next/data/.../all-movies/{page}.json`) returns a basic set of genre tags
+for each series. However, the tags available on individual movie detail pages are often more
+detailed and comprehensive — they may include sub-genres, themes, and mood descriptors not
+present in the listing response.
+
+When `--fetch-tags` is enabled, the scraper performs a **second stage** after the initial
+scrape completes:
+
+1. Reads every row from the output CSV.
+2. Fetches each movie's detail page API endpoint concurrently (max 5 simultaneous requests).
+3. Extracts the full tag set from the `tag` array and `tag_list` objects.
+4. **Replaces** the CSV's `tags` column with the deduplicated, merged set (preserving order).
+5. Updates the `genre` column to match the first tag from the detail page.
+6. Writes the enriched CSV atomically (temp file + rename).
+
+This is an optional, time-consuming step (each detail page is a separate HTTP request).
+It is most useful when you need the richest possible tag data for filtering or analysis.
+
+
 
 ## Tests
 
