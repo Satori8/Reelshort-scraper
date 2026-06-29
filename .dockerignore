@@ -1,0 +1,13 @@
+.git/
+.gitignore
+.tokensave/
+__pycache__/
+*.pyc
+.ruff_cache/
+README.md
+AGENTS.md
+PLAN.md
+tests/
+tools/
+*.json
+*.csv

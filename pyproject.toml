@@ -1,0 +1,15 @@
+[project]
+name = "reelspy"
+version = "0.1.0"
+description = "Async scraper for reelshort.com series catalog"
+requires-python = ">=3.13"
+dependencies = [
+    "curl-cffi>=0.15.0",
+    "pydantic>=2.9.0",
+]
+
+[project.urls]
+source = "https://github.com/yourusername/reelspy"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

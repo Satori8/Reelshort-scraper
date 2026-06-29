@@ -1,0 +1,528 @@
+"""Tests for reelspy scraper core (ReelShortScraper, scrape)."""
+
+import json
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from reelspy.config import ScraperConfig
+from reelspy.models import BookItem, SeriesRecord
+from reelspy.scraper import ReelShortScraper, scrape
+
+
+FIXTURE_DIR = Path(__file__).parent / "fixtures"
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _load_fixture() -> dict:
+    """Load the page1.json fixture."""
+    return json.loads((FIXTURE_DIR / "page1.json").read_text())
+
+
+def _make_mock_response(data: dict, status_code: int = 200):
+    """Build a mock curl_cffi Response object."""
+    mock = MagicMock()
+    mock.json.return_value = data
+    mock.raise_for_status.return_value = None
+    mock.status_code = status_code
+    return mock
+
+
+def _make_mock_session(fixture_data: dict):
+    """Build a mock AsyncSession whose .get() returns a prepared response."""
+    mock_resp = _make_mock_response(fixture_data)
+    session = AsyncMock()
+    session.get.return_value = mock_resp
+    return session
+
+
+# ===================================================================
+# _map_to_record
+# ===================================================================
+
+
+class TestMapToRecord:
+    def test_full_mapping(self):
+        """BookItem with all fields maps correctly to SeriesRecord."""
+        config = ScraperConfig()
+        scraper = ReelShortScraper(config)
+
+        item = BookItem.model_validate(
+            {
+                "_id": "abc123",
+                "book_title": "Test Series",
+                "book_pic": "https://img.example.com/cover.jpg",
+                "special_desc": "A test description.",
+                "book_genre": 5,
+                "tag": ["Romance", "Drama"],
+                "chapter_count": 42,
+                "read_count": 1000,
+                "collect_count": 500,
+            }
+        )
+
+        record = scraper._map_to_record(item)
+
+        assert isinstance(record, SeriesRecord)
+        assert record.title == "Test Series"
+        assert record.url == "https://www.reelshort.com/detail/abc123"
+        assert record.cover_image_url == "https://img.example.com/cover.jpg"
+        assert record.description == "A test description."
+        assert record.genre == "Romance"  # tag[0]
+        assert record.num_episodes == 42
+        assert record.tags == "Romance;Drama"
+        assert record.ranking == "reads:1000, collects:500"
+
+    def test_genre_fallback_to_book_genre(self):
+        """When tag is empty, genre falls back to str(book_genre)."""
+        config = ScraperConfig()
+        scraper = ReelShortScraper(config)
+
+        item = BookItem.model_validate(
+            {
+                "_id": "xyz789",
+                "book_title": "No Tags",
+                "book_pic": "https://img.example.com/n.jpg",
+                "book_genre": 3,
+                "tag": [],
+                "chapter_count": 10,
+            }
+        )
+
+        record = scraper._map_to_record(item)
+        assert record.genre == "3"  # str(book_genre)
+
+    def test_genre_fallback_empty_tag(self):
+        """When tag is None-like, genre falls back to str(book_genre)."""
+        config = ScraperConfig()
+        scraper = ReelShortScraper(config)
+
+        item = BookItem.model_validate(
+            {
+                "_id": "xyz790",
+                "book_title": "No Genre Tag",
+                "book_pic": "https://img.example.com/n.jpg",
+                "book_genre": 7,
+                "tag": [],
+                "chapter_count": 10,
+            }
+        )
+
+        record = scraper._map_to_record(item)
+        assert record.genre == "7"
+
+    def test_empty_tag_list_gives_empty_tags_string(self):
+        """tags field is empty string when tag list is empty."""
+        config = ScraperConfig()
+        scraper = ReelShortScraper(config)
+
+        item = BookItem.model_validate(
+            {
+                "_id": "xyz791",
+                "book_title": "No Tags",
+                "book_pic": "https://img.example.com/n.jpg",
+                "book_genre": 1,
+                "tag": [],
+                "chapter_count": 5,
+            }
+        )
+
+        record = scraper._map_to_record(item)
+        assert record.tags == ""
+
+    def test_ranking_format(self):
+        """ranking uses the 'reads:X, collects:Y' format."""
+        config = ScraperConfig()
+        scraper = ReelShortScraper(config)
+
+        item = BookItem.model_validate(
+            {
+                "_id": "r1",
+                "book_title": "Ranked",
+                "book_pic": "https://img.example.com/r.jpg",
+                "book_genre": 1,
+                "tag": ["Action"],
+                "chapter_count": 20,
+                "read_count": 5000,
+                "collect_count": 300,
+            }
+        )
+
+        record = scraper._map_to_record(item)
+        assert record.ranking == "reads:5000, collects:300"
+
+    def test_url_construction(self):
+        """URL is constructed as https://www.reelshort.com/detail/{id}."""
+        config = ScraperConfig()
+        scraper = ReelShortScraper(config)
+
+        item = BookItem.model_validate(
+            {
+                "_id": "custom-id-123",
+                "book_title": "Custom",
+                "book_pic": "https://img.example.com/c.jpg",
+                "book_genre": 2,
+                "tag": ["Drama"],
+                "chapter_count": 1,
+            }
+        )
+
+        record = scraper._map_to_record(item)
+        assert record.url == "https://www.reelshort.com/detail/custom-id-123"
+
+
+# ===================================================================
+# fetch_page
+# ===================================================================
+
+
+class TestFetchPage:
+    @pytest.mark.asyncio
+    async def test_successful_fetch(self):
+        """fetch_page returns items and total_pages from a successful response."""
+        config = ScraperConfig()
+        scraper = ReelShortScraper(config)
+        fixture = _load_fixture()
+        mock_session = _make_mock_session(fixture)
+
+        items, total_pages = await scraper.fetch_page(1, mock_session)
+
+        assert len(items) == 2
+        assert isinstance(items[0], BookItem)
+        assert items[0].id == "6581457df73df0115049b78a"
+        assert items[1].id == "6581457df73df0115049b78b"
+        assert total_pages == 302
+
+        # Verify the correct URL was called
+        mock_session.get.assert_called_once()
+        call_url = mock_session.get.call_args[0][0]
+        assert "all-movies/1.json" in call_url
+        assert "slug=all-movies&slug=1" in call_url
+
+    @pytest.mark.asyncio
+    async def test_retry_then_success(self):
+        """fetch_page retries on failure and succeeds on second attempt."""
+        config = ScraperConfig(retry_attempts=3, request_delay=0)
+        scraper = ReelShortScraper(config)
+        fixture = _load_fixture()
+
+        mock_resp_fail = MagicMock()
+        mock_resp_fail.raise_for_status.side_effect = Exception("Timeout")
+        mock_resp_fail.json.side_effect = Exception("No content")
+
+        mock_resp_ok = _make_mock_response(fixture)
+
+        mock_session = AsyncMock()
+        mock_session.get.side_effect = [mock_resp_fail, mock_resp_ok]
+
+        items, total_pages = await scraper.fetch_page(1, mock_session)
+
+        assert len(items) == 2
+        assert total_pages == 302
+        assert mock_session.get.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_all_retries_exhausted(self):
+        """fetch_page raises after all retry attempts fail."""
+        config = ScraperConfig(retry_attempts=3, request_delay=0)
+        scraper = ReelShortScraper(config)
+
+        mock_resp = MagicMock()
+        mock_resp.raise_for_status.side_effect = Exception("Connection reset")
+        mock_resp.json.side_effect = Exception("No content")
+
+        mock_session = AsyncMock()
+        mock_session.get.return_value = mock_resp
+
+        with pytest.raises(Exception, match="Connection reset"):
+            await scraper.fetch_page(1, mock_session)
+
+        assert mock_session.get.call_count == 3
+
+    @pytest.mark.asyncio
+    async def test_skips_invalid_items(self):
+        """Items that fail validation are skipped with a warning."""
+        config = ScraperConfig()
+        scraper = ReelShortScraper(config)
+
+        # First item valid, second missing required field
+        fixture = _load_fixture()
+        fixture["pageProps"]["tagBooks"]["books"][1] = {
+            "_id": "bad-item",
+            # missing book_title, book_pic, etc.
+        }
+
+        mock_session = _make_mock_session(fixture)
+
+        items, total_pages = await scraper.fetch_page(1, mock_session)
+
+        assert len(items) == 1
+        assert items[0].id == "6581457df73df0115049b78a"
+        assert total_pages == 302
+
+    @pytest.mark.asyncio
+    async def test_proxy_is_passed(self):
+        """When proxy is provided, it is passed to session.get()."""
+        config = ScraperConfig()
+        scraper = ReelShortScraper(config)
+        fixture = _load_fixture()
+        mock_session = _make_mock_session(fixture)
+
+        await scraper.fetch_page(1, mock_session, proxy="http://proxy:8080")
+
+        mock_session.get.assert_called_once()
+        _call_kwargs = mock_session.get.call_args[1]
+        assert _call_kwargs.get("proxy") == "http://proxy:8080"
+
+    @pytest.mark.asyncio
+    async def test_impersonate_and_timeout_in_kwargs(self):
+        """The request includes impersonate and timeout parameters."""
+        config = ScraperConfig(timeout=99)
+        scraper = ReelShortScraper(config)
+        fixture = _load_fixture()
+        mock_session = _make_mock_session(fixture)
+
+        await scraper.fetch_page(1, mock_session)
+
+        mock_session.get.assert_called_once()
+        kwargs = mock_session.get.call_args[1]
+        assert kwargs.get("impersonate") == "chrome131"
+        assert kwargs.get("timeout") == 99
+
+
+# ===================================================================
+# run (pagination, max_items, resume)
+# ===================================================================
+
+
+class TestRun:
+    """Integration tests for the run() generator.
+
+    These tests mock the network layer (AsyncSession) and file I/O
+    (init_csv, append_rows, load_state, save_state) to verify scraper
+    orchestration logic.
+    """
+
+    @pytest.mark.asyncio
+    async def test_max_items_limit(self, tmp_path):
+        """run stops after collecting >= max_items items.
+
+        Uses unique items per page (via side_effect) to prevent
+        dedup from stalling collection across pages.
+        """
+        output = tmp_path / "out.csv"
+        state_f = tmp_path / "state.json"
+        config = ScraperConfig(
+            max_items=3,
+            request_delay=0,
+            resume=False,
+            output_file=str(output),
+            state_file=str(state_f),
+        )
+        scraper = ReelShortScraper(config)
+
+        # Build responses with per-page-unique IDs so every page yields new items
+        fixture = _load_fixture()
+        responses = []
+        for p in range(1, 5):
+            fix = _load_fixture()
+            for i, book in enumerate(fix["pageProps"]["tagBooks"]["books"]):
+                book["_id"] = f"page{p}_item{i}"
+                book["book_title"] = f"Series {p}.{i}"
+            responses.append(_make_mock_response(fix))
+
+        mock_session_obj = AsyncMock()
+        mock_session_obj.get.side_effect = responses
+
+        mock_ctx = MagicMock()
+        mock_ctx.return_value.__aenter__.return_value = mock_session_obj
+        mock_ctx.return_value.__aexit__.return_value = None
+
+        with patch("reelspy.scraper.AsyncSession", mock_ctx):
+            results = [r async for r in scraper.run()]
+
+        # Page 1: 2 items (total=2). 2 >= 3? No, continue.
+        # Page 2: 2 items (total=4). 4 >= 3? Yes, break.
+        assert len(results) == 4
+        assert all(isinstance(r, SeriesRecord) for r in results)
+
+        # State file should reflect final count
+        assert state_f.exists()
+        saved = json.loads(state_f.read_text())
+        assert saved["total_collected"] == 4
+
+    @pytest.mark.asyncio
+    async def test_resume_from_state(self, tmp_path):
+        """run resumes from last_page in state file."""
+        output = tmp_path / "out.csv"
+        state_f = tmp_path / "state.json"
+
+        # Write pre-existing state simulating previous run
+        prev_state = {
+            "last_page": 5,
+            "total_collected": 60,
+            "collected_ids": ["existing-id-1", "existing-id-2"],
+        }
+        state_f.write_text(json.dumps(prev_state), encoding="utf-8")
+
+        config = ScraperConfig(
+            max_items=2,
+            request_delay=0,
+            resume=True,  # <-- enabled
+            output_file=str(output),
+            state_file=str(state_f),
+        )
+        scraper = ReelShortScraper(config)
+        fixture = _load_fixture()
+
+        mock_session = MagicMock()
+        mock_session.return_value.__aenter__.return_value = _make_mock_session(fixture)
+        mock_session.return_value.__aexit__.return_value = None
+
+        with patch("reelspy.scraper.AsyncSession", mock_session):
+            results = [r async for r in scraper.run()]
+
+        # Should have started from page 6, and since the fixture IDs
+        # differ from the pre-existing collected_ids, all are new.
+        assert len(results) > 0
+        assert all(isinstance(r, SeriesRecord) for r in results)
+
+    @pytest.mark.asyncio
+    async def test_deduplication(self, tmp_path):
+        """Duplicate IDs from state are not re-collected."""
+        output = tmp_path / "out.csv"
+        state_f = tmp_path / "state.json"
+
+        # Pre-populate with the ID of the first fixture item
+        prev_state = {
+            "last_page": 1,
+            "total_collected": 1,
+            "collected_ids": ["6581457df73df0115049b78a"],
+        }
+        state_f.write_text(json.dumps(prev_state), encoding="utf-8")
+
+        config = ScraperConfig(
+            request_delay=0,
+            resume=True,
+            output_file=str(output),
+            state_file=str(state_f),
+        )
+        scraper = ReelShortScraper(config)
+        fixture = _load_fixture()
+
+        mock_session = MagicMock()
+        mock_session.return_value.__aenter__.return_value = _make_mock_session(fixture)
+        mock_session.return_value.__aexit__.return_value = None
+
+        with patch("reelspy.scraper.AsyncSession", mock_session):
+            results = [r async for r in scraper.run()]
+
+        # Only the second item (not in collected_ids) should be returned
+        assert len(results) == 1
+        assert results[0].title == "Playing Dumb"
+
+    @pytest.mark.asyncio
+    async def test_empty_page_stops_loop(self, tmp_path):
+        """run stops when fetch_page returns an empty items list."""
+        output = tmp_path / "out.csv"
+        state_f = tmp_path / "state.json"
+        config = ScraperConfig(
+            request_delay=0,
+            resume=False,
+            output_file=str(output),
+            state_file=str(state_f),
+        )
+        scraper = ReelShortScraper(config)
+
+        # Empty fixture: no books
+        empty_fixture = {
+            "pageProps": {
+                "tagBooks": {"books": []},
+                "total": 0,
+                "totalPage": 1,
+            }
+        }
+
+        mock_session = MagicMock()
+        mock_session.return_value.__aenter__.return_value = _make_mock_session(
+            empty_fixture
+        )
+        mock_session.return_value.__aexit__.return_value = None
+
+        with patch("reelspy.scraper.AsyncSession", mock_session):
+            results = [r async for r in scraper.run()]
+
+        assert len(results) == 0
+
+    @pytest.mark.asyncio
+    async def test_no_resume_starts_fresh(self, tmp_path):
+        """With resume=False, state file is ignored and scrape starts from page 1."""
+        output = tmp_path / "out.csv"
+        state_f = tmp_path / "state.json"
+
+        # Write state but it should be ignored
+        state_f.write_text(json.dumps({"last_page": 99}), encoding="utf-8")
+
+        config = ScraperConfig(
+            max_items=2,
+            request_delay=0,
+            resume=False,  # <-- disabled
+            output_file=str(output),
+            state_file=str(state_f),
+        )
+        scraper = ReelShortScraper(config)
+        fixture = _load_fixture()
+
+        mock_session = MagicMock()
+        mock_session.return_value.__aenter__.return_value = _make_mock_session(fixture)
+        mock_session.return_value.__aexit__.return_value = None
+
+        with patch("reelspy.scraper.AsyncSession", mock_session):
+            results = [r async for r in scraper.run()]
+
+        # Starts from page 1, not page 100
+        assert len(results) == 2  # max_items=2 but 2 items on page 1
+
+
+# ===================================================================
+# scrape() public API
+# ===================================================================
+
+
+class TestScrapePublicApi:
+    @pytest.mark.asyncio
+    async def test_scrape_with_config(self, tmp_path):
+        """scrape() accepts a custom ScraperConfig and respects max_items."""
+        output = tmp_path / "custom.csv"
+        state_f = tmp_path / "custom_state.json"
+        config = ScraperConfig(
+            max_items=4,
+            request_delay=0,
+            resume=False,
+            output_file=str(output),
+            state_file=str(state_f),
+        )
+        fixture = _load_fixture()
+
+        mock_session_obj = _make_mock_session(fixture)
+        mock_ctx = MagicMock()
+        mock_ctx.return_value.__aenter__.return_value = mock_session_obj
+        mock_ctx.return_value.__aexit__.return_value = None
+
+        with (
+            patch("reelspy.scraper.AsyncSession", mock_ctx),
+            patch("reelspy.scraper.save_state"),
+        ):
+            results = [r async for r in scrape(config)]
+
+        # Fixture has 2 items. max_items=4 means we stop after page 2 (4 items)
+        # But wait — same fixture = duplicate IDs after page 1! So we get at most 2.
+        # Since the fixture has only 2 unique IDs, max_items=4 won't help.
+        # We just verify the pipe works end-to-end with a config.
+        assert len(results) == 2
+        assert all(isinstance(r, SeriesRecord) for r in results)

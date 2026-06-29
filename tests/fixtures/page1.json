@@ -1,0 +1,32 @@
+{
+  "pageProps": {
+    "tagBooks": {
+      "books": [
+        {
+          "_id": "6581457df73df0115049b78a",
+          "book_title": "My Sweet Romance",
+          "book_pic": "https://img.reelshort.com/books/1.jpg",
+          "special_desc": "A sweet story about romance.",
+          "book_genre": 1,
+          "tag": ["Sweet Romance", "Drama"],
+          "chapter_count": 50,
+          "read_count": 1200,
+          "collect_count": 450
+        },
+        {
+          "_id": "6581457df73df0115049b78b",
+          "book_title": "Playing Dumb",
+          "book_pic": "https://img.reelshort.com/books/2.jpg",
+          "special_desc": "Playing dumb can be smart.",
+          "book_genre": 2,
+          "tag": ["Playing Dumb", "Comedy"],
+          "chapter_count": 80,
+          "read_count": 5000,
+          "collect_count": 2100
+        }
+      ]
+    },
+    "total": 3618,
+    "totalPage": 302
+  }
+}
