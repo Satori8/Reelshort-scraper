@@ -35,7 +35,8 @@ class SeriesRecord(BaseModel):
     num_episodes: int
     status: str = ""  # Not in API; could be inferred
     tags: str = ""  # Semicolon-joined tag array
-    ranking: str = ""  # Popularity metrics
+    read_count: int = 0  # Popularity: number of reads
+    collect_count: int = 0  # Popularity: number of collections
 
     def to_csv_dict(self) -> dict:
         """Serialize to dict for csv.DictWriter"""

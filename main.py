@@ -94,6 +94,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Only scrape completely free series (is_paid == 0)",
     )
+    parser.add_argument(
+        "--fetch-tags",
+        action="store_true",
+        help="Fetch deep tags from individual movie detail pages",
+    )
     return parser
 
 
@@ -147,6 +152,9 @@ def _run_wizard() -> ScraperConfig:
     raw = _prompt("Scrape ONLY completely free series (is_paid == 0)? (y/N)", "N")
     only_free = raw.lower() in ("y", "yes")
 
+    raw = _prompt("Fetch deep tags from detail pages? (y/N)", "N")
+    fetch_tags = raw.lower() in ("y", "yes")
+
     print(file=sys.stderr)
     print("Setup complete. Starting scrape...", file=sys.stderr)
     print(file=sys.stderr)
@@ -159,6 +167,7 @@ def _run_wizard() -> ScraperConfig:
         request_delay=request_delay,
         resume=resume,
         only_free=only_free,
+        fetch_tags=fetch_tags,
     )
 
 
@@ -184,6 +193,7 @@ async def main_async() -> None:
             resume=not args.no_resume,
             state_file=args.state_file,
             only_free=args.only_free,
+            fetch_tags=args.fetch_tags,
         )
 
     # --- Startup banner (stderr) ---
@@ -194,6 +204,7 @@ async def main_async() -> None:
     print(f"  Resume     : {config.resume}", file=sys.stderr)
     print(f"  Log level  : {config.log_level}", file=sys.stderr)
     print(f"  Only free  : {config.only_free}", file=sys.stderr)
+    print(f"  Fetch tags : {config.fetch_tags}", file=sys.stderr)
     if config.proxies:
         print(f"  Proxies    : {len(config.proxies)} configured", file=sys.stderr)
     print(file=sys.stderr)

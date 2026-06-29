@@ -6,9 +6,13 @@ state, and writing CSV output.
 """
 
 import asyncio
+import csv
+import os
 import re
+import tempfile
 from collections.abc import AsyncIterator
 from datetime import datetime
+from pathlib import Path
 from typing import Optional
 
 from curl_cffi.requests import AsyncSession
@@ -145,7 +149,6 @@ class ReelShortScraper:
             genre = str(item.book_genre)
 
         tags: str = ";".join(item.tag) if item.tag else ""
-        ranking: str = f"reads:{item.read_count}, collects:{item.collect_count}"
         slug = self._slugify(item.book_title)
         url: str = f"https://www.reelshort.com/movie/{slug}-{item.id}"
 
@@ -157,7 +160,8 @@ class ReelShortScraper:
             genre=genre,
             num_episodes=item.chapter_count,
             tags=tags,
-            ranking=ranking,
+            read_count=item.read_count,
+            collect_count=item.collect_count,
         )
 
     async def run(self) -> AsyncIterator[SeriesRecord]:
@@ -316,6 +320,11 @@ class ReelShortScraper:
             page - start_page + 1,
         )
 
+        # --- Second-stage: deep tag enrichment ---
+        if self.config.fetch_tags:
+            self.logger.info("Starting deep tag enrichment from detail pages...")
+            await self.enrich_tags_from_detail_pages()
+
     def _config_snapshot(self) -> dict:
         """Build a snapshot dict of config fields for resume comparison.
 
@@ -328,6 +337,158 @@ class ReelShortScraper:
             "max_items": self.config.max_items,
             "output_file": self.config.output_file,
         }
+
+    async def enrich_tags_from_detail_pages(self) -> None:
+        """Second-stage deep tag scraping from individual movie detail pages.
+
+        Reads the output CSV, fetches each movie's detail page API endpoint,
+        extracts the full tag set (from ``tag`` and ``tag_list``), deduplicates,
+        and replaces the tags/genre in the CSV atomically.
+        """
+        csv_path = Path(self.config.output_file)
+        if not csv_path.exists():
+            self.logger.warning(
+                "CSV file %s not found; skipping deep tag enrichment.", csv_path
+            )
+            return
+
+        # Read all rows
+        with csv_path.open(encoding="utf-8", newline="") as f:
+            reader = csv.DictReader(f)
+            fieldnames = reader.fieldnames
+            rows = list(reader)
+
+        if not fieldnames:
+            self.logger.error("CSV has no headers; cannot enrich.")
+            return
+
+        if not rows:
+            self.logger.info("No rows to enrich.")
+            return
+
+        total = len(rows)
+        updated = 0
+        errors = 0
+        sem = asyncio.Semaphore(5)
+
+        self.logger.info("Enriching tags for %d movies (concurrency=5)...", total)
+
+        async def enrich_one(row: dict) -> dict:
+            """Fetch detail page for one row and update tags/genre."""
+            title = row.get("title", "")
+            url = row.get("url", "")
+            # Extract movie_id: last part after the final hyphen
+            movie_id = url.rsplit("-", 1)[-1] if url else ""
+            if not movie_id or not title:
+                return row
+
+            slug = self._slugify(title)
+            detail_url = (
+                f"{self.config.base_url}/en/movie/{slug}-{movie_id}.json"
+                f"?slug={slug}-{movie_id}"
+            )
+
+            data: dict = {}
+            for attempt in range(self.config.retry_attempts):
+                try:
+                    async with sem:
+                        async with AsyncSession() as detail_session:
+                            resp = await detail_session.get(
+                                detail_url,
+                                impersonate="chrome131",
+                                timeout=self.config.timeout,
+                            )
+                            resp.raise_for_status()
+                            data = resp.json()
+                except Exception as exc:
+                    if attempt < self.config.retry_attempts - 1:
+                        await asyncio.sleep(2**attempt)
+                        continue
+                    self.logger.warning(
+                        "Failed to fetch detail page for '%s' (%s): %s",
+                        title,
+                        movie_id,
+                        exc,
+                    )
+                    return row
+
+            # Parse the detail page response
+            page_props = data.get("pageProps", {})
+            detail = page_props.get("data", {})
+
+            # Collect tags from both sources
+            all_tags: list[str] = []
+            tag_raw = detail.get("tag", [])
+            if isinstance(tag_raw, list):
+                all_tags.extend(tag_raw)
+
+            tag_list_raw = detail.get("tag_list", [])
+            if isinstance(tag_list_raw, list):
+                for t in tag_list_raw:
+                    if isinstance(t, dict) and "text" in t:
+                        all_tags.append(t["text"])
+
+            # Deduplicate while preserving order (first occurrence wins)
+            seen: set[str] = set()
+            deduped: list[str] = []
+            for t in all_tags:
+                if t not in seen:
+                    seen.add(t)
+                    deduped.append(t)
+
+            if deduped:
+                row["tags"] = ";".join(deduped)
+                # Update genre from the first tag if available
+                if tag_raw and tag_raw[0]:
+                    row["genre"] = tag_raw[0]
+                else:
+                    row["genre"] = deduped[0]
+
+            return row
+
+        # Process rows with progress logging
+        tasks = [enrich_one(row) for row in rows]
+        for i, coro in enumerate(asyncio.as_completed(tasks), start=1):
+            result = await coro
+            if result.get("tags") != rows[i - 1].get("tags"):
+                updated += 1
+            else:
+                errors += 1  # fetch or parse failed
+            if i % 10 == 0 or i == total:
+                self.logger.info(
+                    "Deep tag progress: %d/%d (updated: %d, errors: %d)",
+                    i,
+                    total,
+                    updated,
+                    errors,
+                )
+
+        # Write updated rows to temp file, then atomically replace
+        fd, tmp_path = tempfile.mkstemp(
+            suffix=".csv",
+            prefix="reelshort_tags_",
+            dir=str(csv_path.parent),
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+                writer = csv.DictWriter(f, fieldnames=fieldnames)
+                writer.writeheader()
+                for row in rows:
+                    writer.writerow(row)
+                f.flush()
+            os.replace(tmp_path, str(csv_path))
+        except BaseException:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+
+        self.logger.info(
+            "Deep tag enrichment complete: %d rows updated, %d errors",
+            updated,
+            errors,
+        )
 
 
 # ---------------------------------------------------------------------------

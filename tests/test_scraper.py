@@ -1,5 +1,6 @@
 """Tests for reelspy scraper core (ReelShortScraper, scrape)."""
 
+import csv
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -76,7 +77,8 @@ class TestMapToRecord:
         assert record.genre == "Romance"  # tag[0]
         assert record.num_episodes == 42
         assert record.tags == "Romance;Drama"
-        assert record.ranking == "reads:1000, collects:500"
+        assert record.read_count == 1000
+        assert record.collect_count == 500
 
     def test_genre_fallback_to_book_genre(self):
         """When tag is empty, genre falls back to str(book_genre)."""
@@ -135,8 +137,8 @@ class TestMapToRecord:
         record = scraper._map_to_record(item)
         assert record.tags == ""
 
-    def test_ranking_format(self):
-        """ranking uses the 'reads:X, collects:Y' format."""
+    def test_read_collect_counts(self):
+        """read_count and collect_count map directly from the API item."""
         config = ScraperConfig()
         scraper = ReelShortScraper(config)
 
@@ -154,7 +156,8 @@ class TestMapToRecord:
         )
 
         record = scraper._map_to_record(item)
-        assert record.ranking == "reads:5000, collects:300"
+        assert record.read_count == 5000
+        assert record.collect_count == 300
 
     def test_url_construction(self):
         """URL is constructed as https://www.reelshort.com/movie/{slug}-{id}."""
@@ -578,6 +581,127 @@ class TestRun:
 
         # Both items pass through because the filter is off
         assert len(results) == 2
+
+    @pytest.mark.asyncio
+    async def test_enrich_tags_from_detail_pages(self, tmp_path):
+        """enrich_tags_from_detail_pages replaces tags from detail page API."""
+        output = tmp_path / "enrich.csv"
+        state_f = tmp_path / "enrich_state.json"
+
+        # Write a mock CSV with 2 rows (no tags, no genre)
+        with open(output, "w", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(
+                f,
+                fieldnames=[
+                    "title",
+                    "url",
+                    "cover_image_url",
+                    "description",
+                    "genre",
+                    "num_episodes",
+                    "status",
+                    "tags",
+                    "read_count",
+                    "collect_count",
+                ],
+            )
+            writer.writeheader()
+            writer.writerow(
+                {
+                    "title": "Test Series",
+                    "url": "https://www.reelshort.com/movie/test-series-abc123",
+                    "cover_image_url": "",
+                    "description": "",
+                    "genre": "OldGenre",
+                    "num_episodes": "10",
+                    "status": "",
+                    "tags": "OldTag",
+                    "read_count": "100",
+                    "collect_count": "50",
+                }
+            )
+            writer.writerow(
+                {
+                    "title": "Alpha Show",
+                    "url": "https://www.reelshort.com/movie/alpha-show-xyz789",
+                    "cover_image_url": "",
+                    "description": "",
+                    "genre": "",
+                    "num_episodes": "5",
+                    "status": "",
+                    "tags": "",
+                    "read_count": "200",
+                    "collect_count": "75",
+                }
+            )
+
+        config = ScraperConfig(
+            fetch_tags=True,
+            request_delay=0,
+            resume=False,
+            output_file=str(output),
+            state_file=str(state_f),
+            retry_attempts=1,
+        )
+        scraper = ReelShortScraper(config)
+
+        # Mock the detail page API response for both movies
+        mock_detail_response = {
+            "pageProps": {
+                "data": {
+                    "tag": ["Deep Romance", "Drama"],
+                    "tag_list": [
+                        {"text": "Female"},
+                        {"text": "Contemporary"},
+                    ],
+                }
+            }
+        }
+
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = mock_detail_response
+        mock_resp.raise_for_status.return_value = None
+
+        mock_session_obj = AsyncMock()
+        mock_session_obj.get.side_effect = [
+            mock_resp,  # first movie detail page
+            mock_resp,  # second movie detail page
+        ]
+
+        mock_ctx = MagicMock()
+        mock_ctx.return_value.__aenter__.return_value = mock_session_obj
+        mock_ctx.return_value.__aexit__.return_value = None
+
+        with patch("reelspy.scraper.AsyncSession", mock_ctx):
+            await scraper.enrich_tags_from_detail_pages()
+
+        # Read the enriched CSV
+        with open(output, encoding="utf-8", newline="") as f:
+            reader = csv.DictReader(f)
+            enriched = list(reader)
+
+        assert len(enriched) == 2
+
+        # First row: tags replaced, genre updated from tag[0]
+        assert enriched[0]["tags"] == "Deep Romance;Drama;Female;Contemporary"
+        assert enriched[0]["genre"] == "Deep Romance"
+        assert enriched[0]["read_count"] == "100"  # other fields preserved
+        assert enriched[0]["collect_count"] == "50"
+
+        # Second row: same
+        assert enriched[1]["tags"] == "Deep Romance;Drama;Female;Contemporary"
+        assert enriched[1]["genre"] == "Deep Romance"
+
+    @pytest.mark.asyncio
+    async def test_enrich_tags_no_csv(self, tmp_path):
+        """enrich_tags_from_detail_pages logs warning when CSV missing."""
+        config = ScraperConfig(
+            fetch_tags=True,
+            output_file=str(tmp_path / "nonexistent.csv"),
+        )
+        scraper = ReelShortScraper(config)
+        # Should not raise
+        await scraper.enrich_tags_from_detail_pages()
 
 
 # ===================================================================

@@ -101,6 +101,7 @@ asyncio.run(main())
 | `--no-resume` | (resume enabled) | Ignore saved state and start fresh |
 | `--state-file FILE` | `scraper_state.json` | Session state file path |
 | `--only-free` | (disabled) | Scrape only completely free series (`is_paid == 0`) |
+| `--fetch-tags` | (disabled) | Fetch deep tags from individual movie detail pages (second-stage) |
 
 ## Session persistence
 
@@ -133,7 +134,8 @@ CSV with UTF-8 encoding, comma-delimited, quoted fields:
 | `genre` | API `tag[0]` (human-readable) |
 | `num_episodes` | API `chapter_count` |
 | `tags` | API `tag[]` (semicolon-joined) |
-| `ranking` | API `reads:X, collects:Y` |
+| `read_count` | API `read_count` |
+| `collect_count` | API `collect_count` |
 
 ## Tests
 

@@ -104,12 +104,15 @@ class TestSeriesRecord:
             num_episodes=50,
             status="ongoing",
             tags="Romance;Drama",
-            ranking="reads:100, collects:50",
+            read_count=100,
+            collect_count=50,
         )
         assert record.title == "Test Series"
         assert record.url == "https://www.reelshort.com/detail/abc123"
         assert record.num_episodes == 50
         assert record.tags == "Romance;Drama"
+        assert record.read_count == 100
+        assert record.collect_count == 50
 
     def test_to_csv_dict(self):
         """to_csv_dict returns a serializable dict with all fields."""
@@ -126,7 +129,8 @@ class TestSeriesRecord:
         assert d["description"] == ""
         assert d["status"] == ""
         assert d["tags"] == ""
-        assert d["ranking"] == ""
+        assert d["read_count"] == 0
+        assert d["collect_count"] == 0
         assert list(d.keys()) == list(SeriesRecord.model_fields.keys())
 
     def test_defaults(self):
@@ -141,7 +145,8 @@ class TestSeriesRecord:
         assert record.genre == ""
         assert record.status == ""
         assert record.tags == ""
-        assert record.ranking == ""
+        assert record.read_count == 0
+        assert record.collect_count == 0
 
     def test_model_fields_order_matches_csv_columns(self):
         """Field order matches the expected CSV column order."""
@@ -155,7 +160,8 @@ class TestSeriesRecord:
             "num_episodes",
             "status",
             "tags",
-            "ranking",
+            "read_count",
+            "collect_count",
         ]
         assert fields == expected
 
