@@ -6,6 +6,7 @@ state, and writing CSV output.
 """
 
 import asyncio
+import re
 from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Optional
@@ -112,6 +113,22 @@ class ReelShortScraper:
 
         raise last_exception  # type: ignore[misc]
 
+    @staticmethod
+    def _slugify(title: str) -> str:
+        """Convert a title to a URL-friendly slug.
+
+        Replaces non-alphanumeric sequences with hyphens,
+        strips leading/trailing hyphens, and lowercases.
+
+        Args:
+            title: The series title.
+
+        Returns:
+            URL-safe slug string.
+        """
+        slug = re.sub(r"[^a-zA-Z0-9]+", "-", title)
+        return slug.strip("-").lower()
+
     def _map_to_record(self, item: BookItem) -> SeriesRecord:
         """Map API BookItem to output SeriesRecord.
 
@@ -129,7 +146,8 @@ class ReelShortScraper:
 
         tags: str = ";".join(item.tag) if item.tag else ""
         ranking: str = f"reads:{item.read_count}, collects:{item.collect_count}"
-        url: str = f"https://www.reelshort.com/detail/{item.id}"
+        slug = self._slugify(item.book_title)
+        url: str = f"https://www.reelshort.com/movie/{slug}-{item.id}"
 
         return SeriesRecord(
             title=item.book_title,

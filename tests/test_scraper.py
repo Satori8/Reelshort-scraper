@@ -70,7 +70,7 @@ class TestMapToRecord:
 
         assert isinstance(record, SeriesRecord)
         assert record.title == "Test Series"
-        assert record.url == "https://www.reelshort.com/detail/abc123"
+        assert record.url == ("https://www.reelshort.com/movie/test-series-abc123")
         assert record.cover_image_url == "https://img.example.com/cover.jpg"
         assert record.description == "A test description."
         assert record.genre == "Romance"  # tag[0]
@@ -157,7 +157,7 @@ class TestMapToRecord:
         assert record.ranking == "reads:5000, collects:300"
 
     def test_url_construction(self):
-        """URL is constructed as https://www.reelshort.com/detail/{id}."""
+        """URL is constructed as https://www.reelshort.com/movie/{slug}-{id}."""
         config = ScraperConfig()
         scraper = ReelShortScraper(config)
 
@@ -173,7 +173,38 @@ class TestMapToRecord:
         )
 
         record = scraper._map_to_record(item)
-        assert record.url == "https://www.reelshort.com/detail/custom-id-123"
+        assert record.url == ("https://www.reelshort.com/movie/custom-custom-id-123")
+
+    def test_slugify_examples(self):
+        """Slugify produces correct slugs for complex titles."""
+        scraper = ReelShortScraper(ScraperConfig())
+
+        cases = [
+            (
+                "My Boss Gave Me a Junk Boat, Now I'm Rich",
+                "my-boss-gave-me-a-junk-boat-now-i-m-rich",
+            ),
+            (
+                "Nero: Made Men",
+                "nero-made-men",
+            ),
+            (
+                "Daddy I'm Your Lucky Star!",
+                "daddy-i-m-your-lucky-star",
+            ),
+            (
+                "Simple Title",
+                "simple-title",
+            ),
+            (
+                "Special   Spaces   Here",
+                "special-spaces-here",
+            ),
+        ]
+
+        for title, expected_slug in cases:
+            slug = scraper._slugify(title)
+            assert slug == expected_slug, f"Failed for '{title}': got '{slug}'"
 
 
 # ===================================================================
