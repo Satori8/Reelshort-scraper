@@ -89,6 +89,11 @@ def build_parser() -> argparse.ArgumentParser:
         default="scraper_state.json",
         help="Path to scraper state file (default: scraper_state.json)",
     )
+    parser.add_argument(
+        "--only-free",
+        action="store_true",
+        help="Only scrape completely free series (is_paid == 0)",
+    )
     return parser
 
 
@@ -139,6 +144,9 @@ def _run_wizard() -> ScraperConfig:
     raw = _prompt("Resume from last checkpoint? (Y/n)", "Y")
     resume = raw.lower() not in ("n", "no")
 
+    raw = _prompt("Scrape ONLY completely free series (is_paid == 0)? (y/N)", "N")
+    only_free = raw.lower() in ("y", "yes")
+
     print(file=sys.stderr)
     print("Setup complete. Starting scrape...", file=sys.stderr)
     print(file=sys.stderr)
@@ -150,6 +158,7 @@ def _run_wizard() -> ScraperConfig:
         proxies=proxies,
         request_delay=request_delay,
         resume=resume,
+        only_free=only_free,
     )
 
 
@@ -174,6 +183,7 @@ async def main_async() -> None:
             log_level=args.log_level,
             resume=not args.no_resume,
             state_file=args.state_file,
+            only_free=args.only_free,
         )
 
     # --- Startup banner (stderr) ---
@@ -183,6 +193,7 @@ async def main_async() -> None:
     print(f"  Max items  : {config.max_items or 'all'}", file=sys.stderr)
     print(f"  Resume     : {config.resume}", file=sys.stderr)
     print(f"  Log level  : {config.log_level}", file=sys.stderr)
+    print(f"  Only free  : {config.only_free}", file=sys.stderr)
     if config.proxies:
         print(f"  Proxies    : {len(config.proxies)} configured", file=sys.stderr)
     print(file=sys.stderr)

@@ -16,6 +16,7 @@ class BookItem(BaseModel):
     chapter_count: int
     read_count: int = 0
     collect_count: int = 0
+    is_paid: int = 0
 
     model_config = {
         "extra": "ignore",

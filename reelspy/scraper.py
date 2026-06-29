@@ -235,6 +235,13 @@ class ReelShortScraper:
                     for item in items:
                         if item.id in collected_ids:
                             continue
+                        if self.config.only_free and item.is_paid != 0:
+                            self.logger.debug(
+                                "Skipping paid series '%s' (is_paid=%d)",
+                                item.book_title,
+                                item.is_paid,
+                            )
+                            continue
                         record = self._map_to_record(item)
                         new_records.append(record)
                         collected_ids.add(item.id)

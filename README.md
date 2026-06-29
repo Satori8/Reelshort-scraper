@@ -100,6 +100,7 @@ asyncio.run(main())
 | `--log-level LEVEL` | DEBUG | Logging level |
 | `--no-resume` | (resume enabled) | Ignore saved state and start fresh |
 | `--state-file FILE` | `scraper_state.json` | Session state file path |
+| `--only-free` | (disabled) | Scrape only completely free series (`is_paid == 0`) |
 
 ## Session persistence
 

@@ -488,6 +488,66 @@ class TestRun:
         # Starts from page 1, not page 100
         assert len(results) == 2  # max_items=2 but 2 items on page 1
 
+    @pytest.mark.asyncio
+    async def test_only_free_filter(self, tmp_path):
+        """only_free=True filters out items where is_paid != 0."""
+        output = tmp_path / "out.csv"
+        state_f = tmp_path / "state.json"
+        config = ScraperConfig(
+            only_free=True,
+            request_delay=0,
+            resume=False,
+            output_file=str(output),
+            state_file=str(state_f),
+        )
+        scraper = ReelShortScraper(config)
+
+        # First item: is_paid=1 (paid, should be filtered)
+        # Second item: is_paid=0 (free, should be kept)
+        fixture = _load_fixture()
+        fixture["pageProps"]["tagBooks"]["books"][0]["is_paid"] = 1
+        fixture["pageProps"]["tagBooks"]["books"][1]["is_paid"] = 0
+
+        mock_session = MagicMock()
+        mock_session.return_value.__aenter__.return_value = _make_mock_session(fixture)
+        mock_session.return_value.__aexit__.return_value = None
+
+        with patch("reelspy.scraper.AsyncSession", mock_session):
+            results = [r async for r in scraper.run()]
+
+        # Only the free item (second one) should appear
+        assert len(results) == 1
+        assert results[0].title == "Playing Dumb"
+
+    @pytest.mark.asyncio
+    async def test_only_free_disabled_includes_all(self, tmp_path):
+        """only_free=False (default) includes all items regardless of is_paid."""
+        output = tmp_path / "out.csv"
+        state_f = tmp_path / "state.json"
+        config = ScraperConfig(
+            only_free=False,
+            request_delay=0,
+            resume=False,
+            output_file=str(output),
+            state_file=str(state_f),
+        )
+        scraper = ReelShortScraper(config)
+
+        fixture = _load_fixture()
+        # Both items get is_paid=1, but filter is OFF so both should pass
+        fixture["pageProps"]["tagBooks"]["books"][0]["is_paid"] = 1
+        fixture["pageProps"]["tagBooks"]["books"][1]["is_paid"] = 1
+
+        mock_session = MagicMock()
+        mock_session.return_value.__aenter__.return_value = _make_mock_session(fixture)
+        mock_session.return_value.__aexit__.return_value = None
+
+        with patch("reelspy.scraper.AsyncSession", mock_session):
+            results = [r async for r in scraper.run()]
+
+        # Both items pass through because the filter is off
+        assert len(results) == 2
+
 
 # ===================================================================
 # scrape() public API
