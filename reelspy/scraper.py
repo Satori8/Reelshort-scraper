@@ -161,6 +161,23 @@ class ReelShortScraper:
             counter += 1
 
     @staticmethod
+    def _clean_string(text: str) -> str:
+        """Clean string fields to prevent CSV formatting issues.
+
+        Replaces newlines and carriage returns with spaces,
+        and then strips leading/trailing whitespace.
+
+        Args:
+            text: Raw string from the API.
+
+        Returns:
+            Cleaned string safe for CSV output.
+        """
+        if not text:
+            return ""
+        return " ".join(text.splitlines()).strip()
+
+    @staticmethod
     def _slugify(title: str) -> str:
         """Convert a title to a URL-friendly slug.
 
@@ -191,15 +208,23 @@ class ReelShortScraper:
         else:
             genre = str(item.book_genre)
 
-        tags: str = ",".join(item.tag) if item.tag else ""
-        slug = self._slugify(item.book_title)
+        # Clean all string fields to prevent CSV formatting and line-breaking issues
+        title = self._clean_string(item.book_title)
+        description = self._clean_string(item.special_desc or "")
+        genre = self._clean_string(genre)
+
+        cleaned_tags = [self._clean_string(t) for t in item.tag] if item.tag else []
+        cleaned_tags = [t for t in cleaned_tags if t]
+        tags = ",".join(cleaned_tags)
+
+        slug = self._slugify(title)
         url: str = f"https://www.reelshort.com/movie/{slug}-{item.id}"
 
         return SeriesRecord(
-            title=item.book_title,
+            title=title,
             url=url,
             cover_image_url=item.book_pic,
-            description=item.special_desc or "",
+            description=description,
             genre=genre,
             num_episodes=item.chapter_count,
             tags=tags,
@@ -586,11 +611,15 @@ class ReelShortScraper:
                                 deduped.append(t)
 
                         if deduped:
-                            row["tags"] = ",".join(deduped)
+                            cleaned_deduped = [self._clean_string(t) for t in deduped]
+                            cleaned_deduped = [t for t in cleaned_deduped if t]
+                            row["tags"] = ",".join(cleaned_deduped)
                             if tag_raw and tag_raw[0]:
-                                row["genre"] = tag_raw[0]
+                                row["genre"] = self._clean_string(tag_raw[0])
                             else:
-                                row["genre"] = deduped[0]
+                                row["genre"] = (
+                                    cleaned_deduped[0] if cleaned_deduped else ""
+                                )
                         updated += 1
                     else:
                         errors += 1
