@@ -659,8 +659,8 @@ class TestRun:
             results = [r async for r in scraper.run()]
 
         # Config should have been updated to incremented filenames
-        assert str(tmp_path / "out_1.csv") == scraper.config.output_file
-        assert str(tmp_path / "state_1.json") == scraper.config.state_file
+        assert str(tmp_path / "out_1.csv") == str(scraper.output_path)
+        assert str(tmp_path / "state_1.json") == str(scraper.state_path)
         assert len(results) == 2
 
     @pytest.mark.asyncio
@@ -696,8 +696,8 @@ class TestRun:
             results = [r async for r in scraper.run()]
 
         # Filenames should NOT have changed
-        assert scraper.config.output_file == str(output)
-        assert scraper.config.state_file == str(state_f)
+        assert str(scraper.output_path) == str(output)
+        assert str(scraper.state_path) == str(state_f)
 
     @pytest.mark.asyncio
     async def test_enrich_tags_from_detail_pages(self, tmp_path):

@@ -37,6 +37,14 @@ class ReelShortScraper:
         self._backoff_level = -1
         self._backoff_lock = asyncio.Lock()
 
+        # Resolve output paths relative to output_dir once (absolute passes through)
+        out_dir = Path(config.output_dir)
+        out_file = Path(config.output_file)
+        self.output_path: Path = out_file if out_file.is_absolute() else out_dir / out_file
+
+        state_f = Path(config.state_file)
+        self.state_path: Path = state_f if state_f.is_absolute() else out_dir / state_f
+
     async def fetch_page(
         self,
         page_num: int,
@@ -209,38 +217,25 @@ class ReelShortScraper:
         """
         setup_logging(self.config.log_level)
 
-        # Resolve output_file and state_file inside output_dir (only if relative)
-        if not Path(self.config.output_file).is_absolute():
-            self.config.output_file = str(
-                Path(self.config.output_dir) / self.config.output_file
-            )
-        if not Path(self.config.state_file).is_absolute():
-            self.config.state_file = str(
-                Path(self.config.output_dir) / self.config.state_file
-            )
-
         # Auto-increment output filenames on fresh runs if files already exist
         if not self.config.resume:
-            original_output = Path(self.config.output_file)
-            original_state = Path(self.config.state_file)
-            new_output = self._get_unique_filename(original_output)
-            if new_output != original_output:
-                new_state = self._get_unique_filename(original_state)
-                self.config.output_file = str(new_output)
-                self.config.state_file = str(new_state)
+            new_output = self._get_unique_filename(self.output_path)
+            if new_output != self.output_path:
+                self.state_path = self._get_unique_filename(self.state_path)
+                self.output_path = new_output
                 self.logger.info(
                     "Output file exists on fresh run — auto-incrementing: "
                     "output=%s, state=%s",
-                    self.config.output_file,
-                    self.config.state_file,
+                    self.output_path,
+                    self.state_path,
                 )
 
         columns = list(SeriesRecord.model_fields.keys())
-        is_new = init_csv(self.config.output_file, columns)
+        is_new = init_csv(str(self.output_path), columns)
         self.logger.info(
             "CSV %s: %s",
             "created" if is_new else "appended",
-            self.config.output_file,
+            self.output_path,
         )
 
         # Resume / state initialisation
@@ -250,7 +245,7 @@ class ReelShortScraper:
         records_collected: int = 0
 
         if self.config.resume:
-            loaded = load_state(self.config.state_file)
+            loaded = load_state(str(self.state_path))
             if loaded is not None:
                 state = loaded
                 collected_ids = set(state.collected_ids)
@@ -328,7 +323,7 @@ class ReelShortScraper:
                         collected_ids.add(item.id)
 
                     if new_records:
-                        written = append_rows(self.config.output_file, new_records)
+                        written = append_rows(str(self.output_path), new_records)
                         records_collected += written
 
                         self.logger.info(
@@ -346,7 +341,7 @@ class ReelShortScraper:
                     state.total_collected = records_collected
                     state.collected_ids = sorted(collected_ids)
                     state.last_activity = datetime.now()
-                    save_state(self.config.state_file, state)
+                    save_state(str(self.state_path), state)
 
                     if (
                         self.config.max_items > 0
@@ -369,7 +364,7 @@ class ReelShortScraper:
                 state.total_collected = records_collected
                 state.collected_ids = sorted(collected_ids)
                 state.last_activity = datetime.now()
-                save_state(self.config.state_file, state)
+                save_state(str(self.state_path), state)
                 self.logger.info("State saved. Exiting.")
                 raise
 
@@ -407,17 +402,7 @@ class ReelShortScraper:
         movie. On interruption, the ``.tmp_enrich`` source file persists so
         that a future run can resume exactly where it left off.
         """
-        # Resolve output paths inside output_dir (only if relative)
-        if not Path(self.config.output_file).is_absolute():
-            self.config.output_file = str(
-                Path(self.config.output_dir) / self.config.output_file
-            )
-        if not Path(self.config.state_file).is_absolute():
-            self.config.state_file = str(
-                Path(self.config.output_dir) / self.config.state_file
-            )
-
-        csv_path = Path(self.config.output_file)
+        csv_path = self.output_path
         tmp_src = csv_path.with_suffix(csv_path.suffix + ".tmp_enrich")
 
         # Check if either the target CSV or a temp source exists
@@ -438,7 +423,7 @@ class ReelShortScraper:
             src_path = csv_path
 
         # Load or initialise state
-        loaded = load_state(self.config.state_file)
+        loaded = load_state(str(self.state_path))
         state: ScraperState
         if loaded is not None:
             state = loaded
@@ -611,7 +596,7 @@ class ReelShortScraper:
                         enriched_set.add(movie_id)
                         state.enriched_ids = sorted(enriched_set)
                         state.last_activity = datetime.now()
-                        save_state(self.config.state_file, state)
+                        save_state(str(self.state_path), state)
 
                     # Gentle request delay
                     if self.config.request_delay > 0:
@@ -635,7 +620,7 @@ class ReelShortScraper:
             self.logger.warning("Could not remove temp source %s: %s", tmp_src, exc)
 
         state.enriched_ids = []
-        save_state(self.config.state_file, state)
+        save_state(str(self.state_path), state)
 
         self.logger.info(
             "Deep tag enrichment complete: %d rows processed, "
