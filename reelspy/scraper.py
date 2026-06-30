@@ -209,6 +209,16 @@ class ReelShortScraper:
         """
         setup_logging(self.config.log_level)
 
+        # Resolve output_file and state_file inside output_dir (only if relative)
+        if not Path(self.config.output_file).is_absolute():
+            self.config.output_file = str(
+                Path(self.config.output_dir) / self.config.output_file
+            )
+        if not Path(self.config.state_file).is_absolute():
+            self.config.state_file = str(
+                Path(self.config.output_dir) / self.config.state_file
+            )
+
         # Auto-increment output filenames on fresh runs if files already exist
         if not self.config.resume:
             original_output = Path(self.config.output_file)
@@ -397,6 +407,16 @@ class ReelShortScraper:
         movie. On interruption, the ``.tmp_enrich`` source file persists so
         that a future run can resume exactly where it left off.
         """
+        # Resolve output paths inside output_dir (only if relative)
+        if not Path(self.config.output_file).is_absolute():
+            self.config.output_file = str(
+                Path(self.config.output_dir) / self.config.output_file
+            )
+        if not Path(self.config.state_file).is_absolute():
+            self.config.state_file = str(
+                Path(self.config.output_dir) / self.config.state_file
+            )
+
         csv_path = Path(self.config.output_file)
         tmp_src = csv_path.with_suffix(csv_path.suffix + ".tmp_enrich")
 

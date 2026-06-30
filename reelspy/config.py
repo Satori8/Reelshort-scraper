@@ -7,6 +7,7 @@ class ScraperConfig:
     genre_slug: str = "all-movies"
     max_pages: int = 0  # 0 = all
     max_items: int = 0  # 0 = all
+    output_dir: str = "output"
     output_file: str = "reelshort_series.csv"
     state_file: str = "scraper_state.json"  # session persistence
     request_delay: float = 1.0  # seconds between pages

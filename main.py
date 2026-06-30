@@ -40,6 +40,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Maximum items to collect (0 = all, default: 0)",
     )
     parser.add_argument(
+        "--output-dir",
+        default="output",
+        help="Output directory for CSV and state files (default: output)",
+    )
+    parser.add_argument(
         "-o",
         "--output",
         default="reelshort_series.csv",
@@ -114,7 +119,7 @@ def _run_wizard() -> ScraperConfig:
     print(file=sys.stderr)
 
     # --- Auto-detect unfinished session ---
-    state_file = Path("scraper_state.json")
+    state_file = Path("output") / "scraper_state.json"
     if state_file.exists():
         loaded = load_state(str(state_file))
         if loaded is not None and loaded.last_page > 0:
@@ -130,6 +135,7 @@ def _run_wizard() -> ScraperConfig:
                 print(file=sys.stderr)
                 return ScraperConfig(
                     resume=True,
+                    output_dir="output",
                     state_file=str(state_file),
                 )
 
@@ -184,6 +190,7 @@ def _run_wizard() -> ScraperConfig:
     return ScraperConfig(
         max_pages=max_pages,
         max_items=max_items,
+        output_dir="output",
         output_file=output_file,
         proxies=proxies,
         request_delay=request_delay,
@@ -205,6 +212,7 @@ async def main_async() -> None:
         config = ScraperConfig(
             max_pages=args.max_pages,
             max_items=args.max_items,
+            output_dir=args.output_dir,
             output_file=args.output,
             proxies=list(args.proxies),
             request_delay=args.delay,
@@ -220,6 +228,7 @@ async def main_async() -> None:
 
     # --- Startup banner (stderr) ---
     print("ReelShort Scraper", file=sys.stderr)
+    print(f"  Output dir : {config.output_dir}", file=sys.stderr)
     print(f"  Output     : {config.output_file}", file=sys.stderr)
     print(f"  Max pages  : {config.max_pages or 'all'}", file=sys.stderr)
     print(f"  Max items  : {config.max_items or 'all'}", file=sys.stderr)

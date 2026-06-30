@@ -6,6 +6,12 @@ __pycache__/
 .venv/
 output/
 
+# Non-scraper project files
+tools/
+AGENTS.md
+PLAN.md
+.project_status.md
+
 # Runtime files
 *state*.json
 *.csv
