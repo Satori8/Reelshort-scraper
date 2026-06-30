@@ -142,7 +142,6 @@ def _run_wizard() -> ScraperConfig:
                 config_args["output_dir"] = "output"
                 config_args["state_file"] = str(state_file)
                 return ScraperConfig(**config_args)
-                )
 
     def _prompt(text: str, default: str = "") -> str:
         full = f"{text} [{default}]: " if default else f"{text}: "
