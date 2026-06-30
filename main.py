@@ -82,9 +82,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--log-level",
-        default="DEBUG",
+        default="INFO",
         choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
-        help="Logging level (default: DEBUG)",
+        help="Logging level (default: INFO)",
     )
     parser.add_argument(
         "--no-resume",

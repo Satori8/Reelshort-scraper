@@ -14,7 +14,7 @@ class ScraperConfig:
     timeout: int = 60
     retry_attempts: int = 3
     concurrency: int = 3  # parallel page fetches
-    log_level: str = "DEBUG"
+    log_level: str = "INFO"
     resume: bool = True  # auto-resume from state file
     # Proxy extension point — list of proxies for future rotation.
     # Empty list = no proxy. fetch_page() accepts proxy as per-request arg.
