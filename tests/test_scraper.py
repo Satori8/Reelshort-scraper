@@ -126,7 +126,7 @@ class TestMapToRecord:
         assert record.description == "A test description."
         assert record.genre == "Romance"  # tag[0]
         assert record.num_episodes == 42
-        assert record.tags == "Romance;Drama"
+        assert record.tags == "Romance,Drama"
         assert record.read_count == 1000
         assert record.collect_count == 500
 
@@ -721,6 +721,7 @@ class TestRun:
                     "read_count",
                     "collect_count",
                 ],
+                delimiter=";",
             )
             writer.writeheader()
             writer.writerow(
@@ -794,19 +795,19 @@ class TestRun:
 
         # Read the enriched CSV
         with open(output, encoding="utf-8", newline="") as f:
-            reader = csv.DictReader(f)
+            reader = csv.DictReader(f, delimiter=";")
             enriched = list(reader)
 
         assert len(enriched) == 2
 
         # First row: tags replaced, genre updated from tag[0]
-        assert enriched[0]["tags"] == "Deep Romance;Drama;Female;Contemporary"
+        assert enriched[0]["tags"] == "Deep Romance,Drama,Female,Contemporary"
         assert enriched[0]["genre"] == "Deep Romance"
         assert enriched[0]["read_count"] == "100"  # other fields preserved
         assert enriched[0]["collect_count"] == "50"
 
         # Second row: same
-        assert enriched[1]["tags"] == "Deep Romance;Drama;Female;Contemporary"
+        assert enriched[1]["tags"] == "Deep Romance,Drama,Female,Contemporary"
         assert enriched[1]["genre"] == "Deep Romance"
 
     @pytest.mark.asyncio
@@ -840,7 +841,9 @@ class TestEnrichTagsFromDetailPages:
 
         # Write a CSV with a single row
         with open(output, "w", encoding="utf-8", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=["title", "url", "genre", "tags"])
+            writer = csv.DictWriter(
+                f, fieldnames=["title", "url", "genre", "tags"], delimiter=";"
+            )
             writer.writeheader()
             writer.writerow(
                 {
@@ -893,7 +896,9 @@ class TestEnrichTagsFromDetailPages:
         state_f = tmp_path / "enrich_state.json"
 
         with open(output, "w", encoding="utf-8", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=["title", "url", "genre", "tags"])
+            writer = csv.DictWriter(
+                f, fieldnames=["title", "url", "genre", "tags"], delimiter=";"
+            )
             writer.writeheader()
             writer.writerow(
                 {
@@ -946,7 +951,9 @@ class TestEnrichTagsFromDetailPages:
 
         # Write the temp source with 2 rows
         with open(tmp_src, "w", encoding="utf-8", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=["title", "url", "genre", "tags"])
+            writer = csv.DictWriter(
+                f, fieldnames=["title", "url", "genre", "tags"], delimiter=";"
+            )
             writer.writeheader()
             writer.writerow(
                 {
@@ -1004,7 +1011,7 @@ class TestEnrichTagsFromDetailPages:
 
         # Read the output CSV
         with open(output, encoding="utf-8", newline="") as f:
-            reader = csv.DictReader(f)
+            reader = csv.DictReader(f, delimiter=";")
             rows = list(reader)
 
         assert len(rows) == 2
@@ -1029,7 +1036,9 @@ class TestEnrichTagsFromDetailPages:
         state_f = tmp_path / "enrich_state.json"
 
         with open(output, "w", encoding="utf-8", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=["title", "url", "genre", "tags"])
+            writer = csv.DictWriter(
+                f, fieldnames=["title", "url", "genre", "tags"], delimiter=";"
+            )
             writer.writeheader()
             writer.writerow(
                 {
@@ -1070,7 +1079,7 @@ class TestEnrichTagsFromDetailPages:
         # Original CSV should exist with enriched data
         assert output.exists()
         with open(output, encoding="utf-8", newline="") as f:
-            reader = csv.DictReader(f)
+            reader = csv.DictReader(f, delimiter=";")
             rows = list(reader)
         assert len(rows) == 1
         assert rows[0]["tags"] == "NewTag"

@@ -22,7 +22,7 @@ def init_csv(path: str | Path, columns: list[str]) -> bool:
     p.parent.mkdir(parents=True, exist_ok=True)
 
     with p.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=columns)
+        writer = csv.DictWriter(f, fieldnames=columns, delimiter=";")
         writer.writeheader()
 
     return True
@@ -44,7 +44,7 @@ def append_rows(path: str | Path, rows: Sequence[SeriesRecord]) -> int:
     fieldnames = list(SeriesRecord.model_fields.keys())
 
     with open(path, "a", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer = csv.DictWriter(f, fieldnames=fieldnames, delimiter=";")
         for row in rows:
             writer.writerow(row.to_csv_dict())
         f.flush()

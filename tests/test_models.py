@@ -103,14 +103,14 @@ class TestSeriesRecord:
             genre="Romance",
             num_episodes=50,
             status="ongoing",
-            tags="Romance;Drama",
+            tags="Romance,Drama",
             read_count=100,
             collect_count=50,
         )
         assert record.title == "Test Series"
         assert record.url == "https://www.reelshort.com/detail/abc123"
         assert record.num_episodes == 50
-        assert record.tags == "Romance;Drama"
+        assert record.tags == "Romance,Drama"
         assert record.read_count == 100
         assert record.collect_count == 50
 

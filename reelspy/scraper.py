@@ -40,7 +40,9 @@ class ReelShortScraper:
         # Resolve output paths relative to output_dir once (absolute passes through)
         out_dir = Path(config.output_dir)
         out_file = Path(config.output_file)
-        self.output_path: Path = out_file if out_file.is_absolute() else out_dir / out_file
+        self.output_path: Path = (
+            out_file if out_file.is_absolute() else out_dir / out_file
+        )
 
         state_f = Path(config.state_file)
         self.state_path: Path = state_f if state_f.is_absolute() else out_dir / state_f
@@ -189,7 +191,7 @@ class ReelShortScraper:
         else:
             genre = str(item.book_genre)
 
-        tags: str = ";".join(item.tag) if item.tag else ""
+        tags: str = ",".join(item.tag) if item.tag else ""
         slug = self._slugify(item.book_title)
         url: str = f"https://www.reelshort.com/movie/{slug}-{item.id}"
 
@@ -391,7 +393,11 @@ class ReelShortScraper:
             Dictionary of all ``ScraperConfig`` field values.
         """
         import dataclasses
-        return {f.name: getattr(self.config, f.name) for f in dataclasses.fields(self.config)}
+
+        return {
+            f.name: getattr(self.config, f.name)
+            for f in dataclasses.fields(self.config)
+        }
 
     async def enrich_tags_from_detail_pages(self) -> None:
         """Second-stage deep tag scraping from individual movie detail pages.
@@ -450,14 +456,14 @@ class ReelShortScraper:
 
         # Open source for reading, destination for writing
         with src_path.open(encoding="utf-8", newline="") as src_f:
-            reader = csv.DictReader(src_f)
+            reader = csv.DictReader(src_f, delimiter=";")
             fieldnames = reader.fieldnames
             if not fieldnames:
                 self.logger.error("Source CSV has no headers; cannot enrich.")
                 return
 
             with open(str(csv_path), "w", encoding="utf-8", newline="") as dst_f:
-                writer = csv.DictWriter(dst_f, fieldnames=fieldnames)
+                writer = csv.DictWriter(dst_f, fieldnames=fieldnames, delimiter=";")
                 writer.writeheader()
 
                 total = 0
@@ -580,7 +586,7 @@ class ReelShortScraper:
                                 deduped.append(t)
 
                         if deduped:
-                            row["tags"] = ";".join(deduped)
+                            row["tags"] = ",".join(deduped)
                             if tag_raw and tag_raw[0]:
                                 row["genre"] = tag_raw[0]
                             else:
