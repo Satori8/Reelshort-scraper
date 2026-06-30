@@ -35,6 +35,7 @@ graph TD
 - **Auto-increment filenames** — fresh runs never overwrite existing output; files are automatically versioned (`file.csv` → `file_1.csv` → `file_2.csv`)
 - **Dual interface** — use as standalone CLI script or import as a Python library
 - **Deep tag scraping** — `--fetch-tags` revisits individual movie detail pages to extract the full tag set (the listing API may return incomplete tags)
+- **Free series by default** — only completely free series are scraped unless `--all-series` is passed
 - **Async** — connection pooling, configurable concurrency, retry with backoff
 - **Proxy architecture** — per-request proxy support plumbed, rotation ready for future implementation
 - **Docker** — single command to run anywhere
@@ -102,7 +103,7 @@ asyncio.run(main())
 | `--log-level LEVEL` | DEBUG | Logging level |
 | `--no-resume` | (resume enabled) | Ignore saved state and start fresh |
 | `--state-file FILE` | `scraper_state.json` | Session state file path |
-| `--only-free` | (disabled) | Scrape only completely free series (`is_paid == 0`) |
+| `--all-series` | (disabled) | Scrape all series including paid ones (default: completely free only) |
 | `--fetch-tags` | (disabled) | Fetch deep tags from individual movie detail pages (second-stage) |
 
 ## Session persistence

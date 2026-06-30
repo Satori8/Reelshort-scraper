@@ -97,9 +97,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to scraper state file (default: scraper_state.json)",
     )
     parser.add_argument(
-        "--only-free",
+        "--all-series",
         action="store_true",
-        help="Only scrape completely free series (is_paid == 0)",
+        help="Scrape all series including paid ones (default: only completely free series)",
     )
     parser.add_argument(
         "--fetch-tags",
@@ -177,8 +177,8 @@ def _run_wizard() -> ScraperConfig:
     raw = _prompt("Resume from last checkpoint? (Y/n)", "Y")
     resume = raw.lower() not in ("n", "no")
 
-    raw = _prompt("Scrape ONLY completely free series (is_paid == 0)? (y/N)", "N")
-    only_free = raw.lower() in ("y", "yes")
+    raw = _prompt("Scrape ONLY completely free series (is_paid == 0)? (Y/n)", "Y")
+    only_free = raw.lower() not in ("n", "no")
 
     raw = _prompt("Fetch deep tags from detail pages? (y/N)", "N")
     fetch_tags = raw.lower() in ("y", "yes")
@@ -222,7 +222,7 @@ async def main_async() -> None:
             log_level=args.log_level,
             resume=not args.no_resume,
             state_file=args.state_file,
-            only_free=args.only_free,
+            only_free=not args.all_series,
             fetch_tags=args.fetch_tags,
         )
 
