@@ -100,7 +100,7 @@ asyncio.run(main())
 | `--concurrency N` | 3 | Parallel page fetches |
 | `--timeout SEC` | 60 | Request timeout |
 | `--retry N` | 3 | Retry attempts on failure |
-| `--log-level LEVEL` | DEBUG | Logging level |
+| `--log-level LEVEL` | INFO | Logging level |
 | `--no-resume` | (resume enabled) | Ignore saved state and start fresh |
 | `--state-file FILE` | `scraper_state.json` | Session state file path |
 | `--all-series` | (disabled) | Scrape all series including paid ones (default: completely free only) |
@@ -126,7 +126,7 @@ Use `--no-resume` to ignore the saved state and start from scratch. When startin
 
 ## Output format
 
-CSV with UTF-8 encoding, comma-delimited, quoted fields:
+CSV with UTF-8 encoding, semicolon-delimited (`;`), quoted fields:
 
 | Column | Source | Description |
 |---|---|---|
@@ -137,7 +137,7 @@ CSV with UTF-8 encoding, comma-delimited, quoted fields:
 | `genre` | API `tag[0]` | Human-readable genre string |
 | `num_episodes` | API `chapter_count` | Total number of episodes |
 | `status` | — | Not in API; inferred from `chapter_count > 0` |
-| `tags` | API `tag[]` (semicolon-joined) | Genre/topic tags; replaced with detailed tags when `--fetch-tags` is used |
+| `tags` | API `tag[]` (comma-separated) | Genre/topic tags; replaced with detailed tags when `--fetch-tags` is used |
 | `read_count` | API `read_count` | Number of times read (popularity metric, use for sorting by views) |
 | `collect_count` | API `collect_count` | Number of times collected/saved (popularity metric) |
 
