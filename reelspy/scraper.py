@@ -379,18 +379,19 @@ class ReelShortScraper:
             self.logger.info("Starting deep tag enrichment from detail pages...")
             await self.enrich_tags_from_detail_pages()
 
+        # Mark session as completed so the wizard doesn't prompt to resume again
+        state.completed = True
+        save_state(str(self.state_path), state)
+
     def _config_snapshot(self) -> dict:
-        """Build a snapshot dict of config fields for resume comparison.
+        """Build a snapshot dict of ALL config fields for resume comparison
+        and config restoration.
 
         Returns:
-            Dictionary of config values to compare on resume.
+            Dictionary of all ``ScraperConfig`` field values.
         """
-        return {
-            "base_url": self.config.base_url,
-            "genre_slug": self.config.genre_slug,
-            "max_items": self.config.max_items,
-            "output_file": self.config.output_file,
-        }
+        import dataclasses
+        return {f.name: getattr(self.config, f.name) for f in dataclasses.fields(self.config)}
 
     async def enrich_tags_from_detail_pages(self) -> None:
         """Second-stage deep tag scraping from individual movie detail pages.

@@ -122,7 +122,7 @@ def _run_wizard() -> ScraperConfig:
     state_file = Path("output") / "scraper_state.json"
     if state_file.exists():
         loaded = load_state(str(state_file))
-        if loaded is not None and loaded.last_page > 0:
+        if loaded is not None and loaded.last_page > 0 and not loaded.completed:
             raw = input(
                 f"An unfinished session was detected (Page {loaded.last_page}, "
                 f"{loaded.total_collected} series collected). "
@@ -133,10 +133,15 @@ def _run_wizard() -> ScraperConfig:
                 print(file=sys.stderr)
                 print("Resuming previous session.", file=sys.stderr)
                 print(file=sys.stderr)
-                return ScraperConfig(
-                    resume=True,
-                    output_dir="output",
-                    state_file=str(state_file),
+                # Restore full config from the saved state snapshot
+                snapshot = loaded.config_snapshot or {}
+                import dataclasses
+                valid_keys = {f.name for f in dataclasses.fields(ScraperConfig)}
+                config_args = {k: v for k, v in snapshot.items() if k in valid_keys}
+                config_args["resume"] = True
+                config_args["output_dir"] = "output"
+                config_args["state_file"] = str(state_file)
+                return ScraperConfig(**config_args)
                 )
 
     def _prompt(text: str, default: str = "") -> str:

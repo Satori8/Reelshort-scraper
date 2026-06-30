@@ -54,4 +54,5 @@ class ScraperState(BaseModel):
     start_time: Optional[datetime] = None
     last_activity: Optional[datetime] = None
     config_snapshot: dict = Field(default_factory=dict)
+    completed: bool = False
     enriched_ids: list[str] = Field(default_factory=list)
