@@ -48,6 +48,7 @@ class ScraperState(BaseModel):
 
     last_page: int = 0
     total_collected: int = 0
+    current_pass: int = 1
     collected_ids: list[str] = Field(
         default_factory=list
     )  # list (not set) for JSON compat

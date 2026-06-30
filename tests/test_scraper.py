@@ -405,6 +405,7 @@ class TestRun:
             max_items=3,
             request_delay=0,
             resume=False,
+            passes=1,
             output_file=str(output),
             state_file=str(state_f),
         )
@@ -493,6 +494,7 @@ class TestRun:
         config = ScraperConfig(
             request_delay=0,
             resume=True,
+            passes=1,
             output_file=str(output),
             state_file=str(state_f),
         )
@@ -581,6 +583,7 @@ class TestRun:
             only_free=True,
             request_delay=0,
             resume=False,
+            passes=1,
             output_file=str(output),
             state_file=str(state_f),
         )
@@ -612,6 +615,7 @@ class TestRun:
             only_free=False,
             request_delay=0,
             resume=False,
+            passes=1,
             output_file=str(output),
             state_file=str(state_f),
         )
@@ -645,6 +649,7 @@ class TestRun:
         config = ScraperConfig(
             resume=False,
             request_delay=0,
+            passes=1,
             output_file=str(output),
             state_file=str(state_f),
         )
@@ -1098,6 +1103,7 @@ class TestScrapePublicApi:
             max_items=4,
             request_delay=0,
             resume=False,
+            passes=1,
             output_file=str(output),
             state_file=str(state_f),
         )

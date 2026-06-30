@@ -31,7 +31,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-pages",
         type=int,
         default=0,
-        help="Maximum pages to scrape (0 = all, default: 0)",
+        help="Maximum pages to scrape per pass (0 = all, default: 0)",
+    )
+    parser.add_argument(
+        "--passes",
+        type=int,
+        default=5,
+        help="Number of full scraping passes (default: 5)",
     )
     parser.add_argument(
         "--max-items",
@@ -187,6 +193,13 @@ def _run_wizard() -> ScraperConfig:
     raw = _prompt("Fetch deep tags from detail pages? (y/N)", "N")
     fetch_tags = raw.lower() in ("y", "yes")
 
+    raw = _prompt("Number of scraping passes", "5")
+    try:
+        passes = int(raw)
+    except ValueError:
+        print(f"  Invalid number '{raw}', using 5.", file=sys.stderr)
+        passes = 5
+
     print(file=sys.stderr)
     print("Setup complete. Starting scrape...", file=sys.stderr)
     print(file=sys.stderr)
@@ -194,6 +207,7 @@ def _run_wizard() -> ScraperConfig:
     return ScraperConfig(
         max_pages=max_pages,
         max_items=max_items,
+        passes=passes,
         output_dir="output",
         output_file=output_file,
         proxies=proxies,
@@ -216,6 +230,7 @@ async def main_async() -> None:
         config = ScraperConfig(
             max_pages=args.max_pages,
             max_items=args.max_items,
+            passes=args.passes,
             output_dir=args.output_dir,
             output_file=args.output,
             proxies=list(args.proxies),
@@ -234,6 +249,7 @@ async def main_async() -> None:
     print("ReelShort Scraper", file=sys.stderr)
     print(f"  Output dir : {config.output_dir}", file=sys.stderr)
     print(f"  Output     : {config.output_file}", file=sys.stderr)
+    print(f"  Passes     : {config.passes}", file=sys.stderr)
     print(f"  Max pages  : {config.max_pages or 'all'}", file=sys.stderr)
     print(f"  Max items  : {config.max_items or 'all'}", file=sys.stderr)
     print(f"  Resume     : {config.resume}", file=sys.stderr)

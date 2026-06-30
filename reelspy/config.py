@@ -21,4 +21,5 @@ class ScraperConfig:
     # Future: load from file, round-robin rotation.
     proxies: list[str] = field(default_factory=list)
     only_free: bool = True  # filter: only completely free series (is_paid == 0)
+    passes: int = 5  # number of full scraping passes (ISR caching may drift)
     fetch_tags: bool = False  # second-stage: fetch deep tags from detail pages

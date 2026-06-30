@@ -185,6 +185,7 @@ class TestScraperState:
         )
         assert state.last_page == 10
         assert state.total_collected == 120
+        assert state.current_pass == 1
         assert state.collected_ids == ["a", "b", "c"]
         assert state.start_time == now
         assert state.config_snapshot == {"max_items": 0}

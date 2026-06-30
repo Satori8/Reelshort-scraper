@@ -268,6 +268,7 @@ class ReelShortScraper:
         # Resume / state initialisation
         state: Optional[ScraperState] = None
         start_page: int = 1
+        start_pass: int = 1
         collected_ids: set[str] = set()
         records_collected: int = 0
 
@@ -277,7 +278,24 @@ class ReelShortScraper:
                 state = loaded
                 collected_ids = set(state.collected_ids)
                 records_collected = state.total_collected
+                start_pass = state.current_pass
                 start_page = state.last_page + 1 if state.last_page > 0 else 1
+
+                # If the previous pass was completed (reached max_pages),
+                # advance to the next pass automatically.
+                if (
+                    self.config.max_pages > 0
+                    and state.last_page >= self.config.max_pages
+                ) or (
+                    state.completed
+                ):
+                    start_pass = state.current_pass + 1
+                    start_page = 1
+                    self.logger.info(
+                        "Pass %d completed, advancing to pass %d",
+                        state.current_pass,
+                        start_pass,
+                    )
 
                 if state.config_snapshot:
                     current_snapshot = self._config_snapshot()
@@ -289,7 +307,9 @@ class ReelShortScraper:
                         )
 
                 self.logger.info(
-                    "Resuming from page %d (collected %d items so far)",
+                    "Resuming from pass %d, page %d "
+                    "(collected %d items so far)",
+                    start_pass,
                     start_page,
                     state.total_collected,
                 )
@@ -301,107 +321,151 @@ class ReelShortScraper:
             )
             self.logger.info("Starting fresh scrape from page 1")
 
-        # Main fetch loop
-        page = start_page
-        total_pages = 0
+        # Main fetch loop — outer pass loop
+        all_done = False
+        for pass_num in range(start_pass, self.config.passes + 1):
+            if all_done:
+                break
 
-        async with AsyncSession() as session:
-            try:
-                while True:
-                    if total_pages > 0 and page > total_pages:
-                        self.logger.info("Reached last page %d, stopping", total_pages)
-                        break
+            if pass_num > start_pass:
+                # Starting a new pass — reset pagination
+                start_page = 1
+                total_pages = 0
 
-                    if self.config.max_pages > 0 and page > self.config.max_pages:
-                        self.logger.info(
-                            "Reached max_pages limit of %d, stopping",
-                            self.config.max_pages,
-                        )
-                        break
+            page = start_page
+            total_pages = 0  # Will be set on first fetch of each pass
 
-                    # Simple proxy cycling — round-robin through configured proxies
-                    proxy: Optional[str] = None
-                    if self.config.proxies:
-                        proxy = self.config.proxies[
-                            (page - 1) % len(self.config.proxies)
-                        ]
+            self.logger.info(
+                "Starting pass %d/%d from page %d",
+                pass_num,
+                self.config.passes,
+                page,
+            )
 
-                    items, total_pages = await self.fetch_page(
-                        page, session, proxy=proxy
-                    )
-
-                    if not items:
-                        self.logger.info("Page %d returned no items, stopping", page)
-                        break
-
-                    new_records: list[SeriesRecord] = []
-                    for item in items:
-                        if item.id in collected_ids:
-                            continue
-                        if self.config.only_free and item.is_paid != 0:
-                            self.logger.debug(
-                                "Skipping paid series '%s' (is_paid=%d)",
-                                item.book_title,
-                                item.is_paid,
+            async with AsyncSession() as session:
+                try:
+                    while True:
+                        if total_pages > 0 and page > total_pages:
+                            self.logger.info(
+                                "Pass %d: reached last page %d, stopping",
+                                pass_num,
+                                total_pages,
                             )
-                            continue
-                        record = self._map_to_record(item)
-                        new_records.append(record)
-                        collected_ids.add(item.id)
+                            break
 
-                    if new_records:
-                        written = append_rows(str(self.output_path), new_records)
-                        records_collected += written
+                        if (
+                            self.config.max_pages > 0
+                            and page > self.config.max_pages
+                        ):
+                            self.logger.info(
+                                "Pass %d: reached max_pages limit of %d, stopping",
+                                pass_num,
+                                self.config.max_pages,
+                            )
+                            break
 
-                        self.logger.info(
-                            "Page %d/%d: collected %d new items (total: %d)",
-                            page,
-                            total_pages,
-                            written,
-                            records_collected,
+                        # Simple proxy cycling — round-robin through configured proxies
+                        proxy: Optional[str] = None
+                        if self.config.proxies:
+                            proxy = self.config.proxies[
+                                (page - 1) % len(self.config.proxies)
+                            ]
+
+                        items, total_pages = await self.fetch_page(
+                            page, session, proxy=proxy
                         )
 
-                        for record in new_records:
-                            yield record
+                        if not items:
+                            self.logger.info(
+                                "Pass %d: page %d returned no items, stopping",
+                                pass_num,
+                                page,
+                            )
+                            break
 
-                    state.last_page = page
+                        new_records: list[SeriesRecord] = []
+                        for item in items:
+                            if item.id in collected_ids:
+                                continue
+                            if self.config.only_free and item.is_paid != 0:
+                                self.logger.debug(
+                                    "Skipping paid series '%s' (is_paid=%d)",
+                                    item.book_title,
+                                    item.is_paid,
+                                )
+                                continue
+                            record = self._map_to_record(item)
+                            new_records.append(record)
+                            collected_ids.add(item.id)
+
+                        if new_records:
+                            written = append_rows(
+                                str(self.output_path), new_records
+                            )
+                            records_collected += written
+
+                            self.logger.info(
+                                "Pass %d/%d - Page %d/%d: collected %d new "
+                                "items (total: %d)",
+                                pass_num,
+                                self.config.passes,
+                                page,
+                                total_pages,
+                                written,
+                                records_collected,
+                            )
+
+                            for record in new_records:
+                                yield record
+
+                        state.current_pass = pass_num
+                        state.last_page = page
+                        state.total_collected = records_collected
+                        state.collected_ids = sorted(collected_ids)
+                        state.last_activity = datetime.now()
+                        save_state(str(self.state_path), state)
+
+                        if (
+                            self.config.max_items > 0
+                            and records_collected >= self.config.max_items
+                        ):
+                            self.logger.info(
+                                "Pass %d: reached max_items limit of %d, "
+                                "stopping all passes",
+                                pass_num,
+                                self.config.max_items,
+                            )
+                            all_done = True
+                            break
+
+                        page += 1
+
+                        if self.config.request_delay > 0:
+                            await asyncio.sleep(self.config.request_delay)
+
+                except (KeyboardInterrupt, asyncio.CancelledError):
+                    self.logger.warning(
+                        "Pass %d: interrupted after page %d. Saving state...",
+                        pass_num,
+                        page,
+                    )
+                    state.current_pass = pass_num
+                    state.last_page = page - 1
                     state.total_collected = records_collected
                     state.collected_ids = sorted(collected_ids)
                     state.last_activity = datetime.now()
                     save_state(str(self.state_path), state)
+                    self.logger.info("State saved. Exiting.")
+                    raise
 
-                    if (
-                        self.config.max_items > 0
-                        and records_collected >= self.config.max_items
-                    ):
-                        self.logger.info(
-                            "Reached max_items limit of %d, stopping",
-                            self.config.max_items,
-                        )
-                        break
-
-                    page += 1
-
-                    if self.config.request_delay > 0:
-                        await asyncio.sleep(self.config.request_delay)
-
-            except (KeyboardInterrupt, asyncio.CancelledError):
-                self.logger.warning("Interrupted after page %d. Saving state...", page)
-                state.last_page = page - 1
-                state.total_collected = records_collected
-                state.collected_ids = sorted(collected_ids)
-                state.last_activity = datetime.now()
-                save_state(str(self.state_path), state)
-                self.logger.info("State saved. Exiting.")
-                raise
-
+        # All passes completed — final logging
         self.logger.info(
-            "Scrape complete. Collected %d records across %d pages.",
+            "All %d pass(es) complete. Collected %d unique records.",
+            self.config.passes,
             records_collected,
-            page - start_page + 1,
         )
 
-        # --- Second-stage: deep tag enrichment ---
+        # --- Second-stage: deep tag enrichment (only after all passes) ---
         if self.config.fetch_tags:
             self.logger.info("Starting deep tag enrichment from detail pages...")
             await self.enrich_tags_from_detail_pages()

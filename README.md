@@ -92,7 +92,8 @@ asyncio.run(main())
 
 | Argument | Default | Description |
 |---|---|---|
-| `--max-pages N` | 0 (all) | Stop after N pages |
+| `--passes N` | 5 | Number of full scraping passes (mitigates ISR caching drift) |
+| `--max-pages N` | 0 (all) | Stop after N pages per pass |
 | `--max-items N` | 0 (all) | Stop after N records |
 | `--output FILE` | `reelshort_series.csv` | Output CSV path |
 | `--proxies URL...` | (none) | Per-request proxy list (plumbed, rotation not implemented) |
@@ -115,6 +116,7 @@ Every successfully fetched page updates `scraper_state.json`:
   "last_page": 47,
   "total_collected": 564,
   "collected_ids": ["id1", "id2"],
+  "current_pass": 1,
   "start_time": "2026-06-29T10:00:00Z",
   "last_activity": "2026-06-29T10:15:30Z"
 }
@@ -123,6 +125,56 @@ Every successfully fetched page updates `scraper_state.json`:
 On restart with `--resume` (default), the scraper reads the state file, skips already-collected pages, and appends new records to the existing CSV. No duplicate records (dedup by `_id`).
 
 Use `--no-resume` to ignore the saved state and start from scratch. When starting a fresh run (`--no-resume`) and the output files already exist, the scraper **auto-increments** the filenames (e.g., `reelshort_series.csv` → `reelshort_series_1.csv`) to prevent overwriting or corrupting previous data.
+
+## Multi-Pass Scraping (`--passes`)
+
+The ReelShort listing API relies on Next.js Incremental Static Regeneration (ISR) to generate
+and cache pages. This means the data set may **drift** during a single pass — new series can be
+added or reordered between page fetches, causing offset-based pagination drift.
+
+Consider this scenario:
+
+- **Page 1** returns series A, B, C (indices 1-12).
+- **Page 2** returns series D, E, F (indices 13-24).
+- Between page 1 and page 2, a new series X is inserted at index 1.
+- **Page 2** (after shift) now returns series C, D, E — **series C is duplicated** and **series F is missed**.
+
+Multi-pass scraping mitigates this by running the full scrape multiple times (default: 5 passes).
+The deduplication logic (`collected_ids`) ensures no duplicates across passes — only new,
+previously unseen series are added on each pass.
+
+### How it works
+
+1. **Pass 1**: Fetches all pages, collecting every series. CSV and state file are written as before.
+2. **Passes 2-N**: Each subsequent pass resets the page counter to 1 and re-fetches every page.
+   Items already collected (by `_id`) are silently skipped via dedup.
+3. **Deduplication**: The `collected_ids` set is persisted in `scraper_state.json` and survives
+   across passes, so subsequent passes only add newly-published series missed on pass 1.
+4. **Deep enrichment** (if `--fetch-tags` is enabled) runs **only after all passes complete**,
+   so tags are enriched on the fullest possible data set.
+
+### Resume behavior
+
+When resuming with state from a multi-pass run:
+
+- If the previous pass was interrupted mid-way, the scraper resumes at the saved page within
+  that same pass (`current_pass` and `last_page` in state).
+- If the previous pass completed (reached `max_pages` or all available pages), the scraper
+  automatically advances to the next pass and starts from page 1.
+- After all passes are done, `state.completed` is set to `true`.
+
+### CLI usage
+
+```bash
+# Run 10 passes instead of the default 5
+python main.py --passes 10
+
+# Run a single pass (disable multi-pass)
+python main.py --passes 1
+
+# Combine with max-pages for a quick multi-pass smoke test
+python main.py --passes 3 --max-pages 5
+```
 
 ## Output format
 
